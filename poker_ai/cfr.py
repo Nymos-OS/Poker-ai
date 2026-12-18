@@ -114,13 +114,27 @@ class Trainer:
 
     @classmethod
     def load(cls, path: str | Path, seed: int | None = None) -> "Trainer":
-        with gzip.open(path, "rb") as f:
-            data = pickle.load(f)
+        """Python 학습 모델(.pkl.gz)과 Rust 학습 모델(.json.gz) 둘 다 읽는다."""
+        if str(path).endswith(".json.gz"):
+            import json
+            with gzip.open(path, "rt", encoding="utf-8") as f:
+                data = json.load(f)
+        else:
+            with gzip.open(path, "rb") as f:
+                data = pickle.load(f)
         t = cls(stack=data["stack"], equity_samples=data["equity_samples"], seed=seed)
         t.iterations = data["iterations"]
         t.table.regret = data["regret"]
         t.table.strategy_sum = data["strategy_sum"]
         return t
+
+
+def default_model() -> str:
+    """models/ 안에서 쓸 모델 고르기: Rust 모델이 있으면 그걸, 없으면 Python 모델."""
+    for p in ("models/bot.json.gz", "models/bot.pkl.gz"):
+        if Path(p).exists():
+            return p
+    return "models/bot.pkl.gz"
 
 
 class Bot:

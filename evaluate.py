@@ -2,15 +2,16 @@
 import argparse
 
 from poker_ai.baselines import CallingStation, FoldBot, RandomBot
-from poker_ai.cfr import Trainer
+from poker_ai.cfr import Trainer, default_model
 from poker_ai.evaluate import play_match
 
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--model", "-m", default="models/bot.pkl.gz")
+    ap.add_argument("--model", "-m", default=None, help="기본: models/bot.json.gz(Rust) 또는 models/bot.pkl.gz")
     ap.add_argument("--hands", type=int, default=5000)
     args = ap.parse_args()
+    args.model = args.model or default_model()
     trainer = Trainer.load(args.model, seed=0)
     print(f"모델: {args.model} (누적 {trainer.iterations:,}회 학습)")
     for name, opp in [("랜덤 봇", RandomBot(1)), ("콜만 하는 봇", CallingStation()), ("폴드만 하는 봇", FoldBot())]:

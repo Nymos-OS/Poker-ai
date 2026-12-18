@@ -3,7 +3,7 @@ import argparse
 import random
 
 from poker_ai.cards import hand_name, new_deck, pretty
-from poker_ai.cfr import Bot, Trainer
+from poker_ai.cfr import Bot, Trainer, default_model
 from poker_ai.game import ACTION_NAMES, ALLIN, BIG_BLIND, CALL, STREET_NAMES, new_hand
 
 KEYS = {"f": "f", "c": "c", "k": "c", "h": "h", "p": "p", "a": "a"}
@@ -23,9 +23,10 @@ def describe(state, action):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--model", "-m", default="models/bot.pkl.gz")
+    ap.add_argument("--model", "-m", default=None, help="기본: models/bot.json.gz(Rust) 또는 models/bot.pkl.gz")
     ap.add_argument("--show-ai", action="store_true", help="AI의 액션 확률도 보여주기 (공부용)")
     args = ap.parse_args()
+    args.model = args.model or default_model()
 
     trainer = Trainer.load(args.model)
     bot = Bot(trainer)

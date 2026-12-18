@@ -19,6 +19,31 @@ python play.py                         # AI와 대결 (--show-ai 를 붙이면 A
 충분히 강해지려면 수십만~수백만 회가 필요하다. 밤새 돌려두는 걸 추천:
 `python train.py -n 2000000 --eval-every 100000`
 
+## 빠른 학습 (Rust, 추천)
+
+Python 학습기보다 약 100배 빠르다 (4코어 기준 초당 1만 6천 회, Python은 140회).
+규칙, 상황 구분, 모델 형식이 Python과 같아서 학습한 모델을 `play.py`, `evaluate.py`가 그대로 쓴다.
+
+```powershell
+cd solver
+cargo build --release
+cd ..
+.\solver\target\release\holdem-train.exe -n 5000000      # 500만 회 (약 5분), models\bot.json.gz 에 저장
+python evaluate.py                                          # bot.json.gz 가 있으면 자동으로 그걸 씀
+python play.py --show-ai
+```
+
+- 다시 실행하면 이어서 학습, `--fresh`는 처음부터, `--threads N`으로 코어 수 지정
+- 50만 회마다 자동 저장 (`--save-every`로 조절). Ctrl+C로 끄면 마지막 저장 시점부터 이어진다
+- Rust 설치: https://rustup.rs
+
+| 모델 | vs 랜덤 봇 | vs 콜만 하는 봇 |
+|---|---|---|
+| Python 3천 회 | +198 BB/100 | +324 BB/100 |
+| Rust 200만 회 (2분) | +349 BB/100 | +573 BB/100 |
+
+두 모델끼리 6천 핸드 붙이면 Rust 200만 회 모델이 +293 BB/100으로 이긴다.
+
 ## 어떻게 학습하나
 
 **MCCFR (Monte Carlo Counterfactual Regret Minimization)** 를 쓴다. 포커 AI(Libratus, Pluribus)의 핵심 알고리즘이다.
