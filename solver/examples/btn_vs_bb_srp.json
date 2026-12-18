@@ -1,0 +1,37 @@
+{
+  "board": "Ks 7d 2c",
+  "oop_range": "22-99,ATs-A2s,KTs-K2s,QTs-Q5s,JTs-J7s,T9s-T7s,98s-96s,87s-85s,76s-74s,65s-64s,54s,ATo-A2o,KTo-K8o,QTo-Q9o,JTo-J9o,T9o,98o",
+  "ip_range": "22+,A2s+,K5s+,Q8s+,J8s+,T8s+,97s+,86s+,75s+,65s,54s,A8o+,KTo+,QTo+,JTo",
+  "pot": 5.5,
+  "stack": 97.5,
+  "sizes": [
+    {
+      "bet": [
+        0.33
+      ],
+      "raise": [
+        0.6
+      ]
+    },
+    {
+      "bet": [
+        0.75
+      ],
+      "raise": [
+        0.6
+      ]
+    },
+    {
+      "bet": [
+        0.75
+      ],
+      "raise": [
+        0.6
+      ]
+    }
+  ],
+  "max_raises": 2,
+  "max_iterations": 200,
+  "target_exploitability": 0.5,
+  "dump_depth": 2
+}

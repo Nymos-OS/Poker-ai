@@ -51,6 +51,29 @@ train.py / evaluate.py / play.py
 tests/            pytest
 ```
 
+## 정밀 솔버 (`solver/`, Rust)
+
+학습 서비스의 정답표를 만드는 솔버. 플랍(또는 턴, 리버) 하나와 양쪽 레인지를 주면
+그 이후를 **턴/리버 카드 전부 열거해서** Discounted CFR로 정밀하게 푼다.
+착취도(정답과의 거리, 팟 대비 %)를 계산해서 목표 정확도에 도달하면 멈춘다.
+
+```powershell
+cd solver
+cargo build --release
+.\target\release\gto-solver examples\btn_vs_bb_srp.json result.json             # 풀기
+.\target\release\gto-solver examples\btn_vs_bb_srp.json --estimate              # 메모리만 미리 확인
+cargo test --release                                                              # 검증 테스트
+```
+
+설정 파일 예시는 `solver/examples/btn_vs_bb_srp.json`. 레인지는 `AA,KQs,A5s-A2s,22-99,AhKh,AQo:0.5` 형식.
+결과 JSON에는 착취도, 핸드별 기대값, 첫 스트리트 액션 노드별 핸드 전략이 들어간다.
+
+**검증**: 리버 양극화 레인지 대 블러프캐처 문제(이론상 블러프 37.5%, 콜 50%)에서
+블러프 37.4%, 콜 50.0%로 이론값과 일치.
+
+**측정** (4코어, BTN vs BB 싱글레이즈드 팟, 플랍 K♠7♦2♣, 베팅 1사이즈씩):
+메모리 3.6GB, 200회 6분, 착취도 1.4% 팟. 결과는 알려진 이론과 같이 BB 체크 99%, BTN 33% 씨벳 99%.
+
 ## 다음 단계 아이디어
 
 - 학습 속도 개선 (멀티프로세싱, numpy/numba)
