@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>포커 GTO 연습장</title>
-<meta name="claude:search" content="한국어로 된 홀덤 GTO 연습 사이트. 6인 테이블 프리플랍 포지션 문제와 솔버로 푼 플랍 문제를 풀며, 고르기 전에 상대 레인지 대비 승률과 경우별 확률을 보고 고른 뒤 솔버 정답과 비교한다. 초록 펠트 테이블 위에 카드가 놓인 모습의 포커 트레이너.">
+<meta name="claude:search" content="한국어로 된 홀덤 GTO 학습 사이트. 스터디 화면에서 보드와 라인을 고르면 13×13 핸드 표가 솔버 전략 비율 색으로 칠해지고, 핸드를 누르면 무늬별 전략과 승률이 나온다. 6인 프리플랍 연습과 솔버 기반 플랍 연습도 있으며 고르기 전에 경우별 승률을 보여준다. 초록 펠트 테이블 모습의 포커 솔버 브라우저 겸 트레이너.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Do+Hyeon&family=Noto+Sans+KR:wght@400;600;800&display=swap" rel="stylesheet">
 <style>
@@ -15,6 +15,7 @@
 --good:#2f9e5b;--mixed:#d9a400;--bad:#d64045}
 :root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
 *{box-sizing:border-box;min-width:0}
+[hidden]{display:none!important}
 body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "Noto Sans KR",system-ui,sans-serif;overflow-x:clip}
 header{background:var(--rail);color:#f7ead5}
 .wrap{max-width:1240px;margin:0 auto;padding:0 16px}
@@ -77,6 +78,25 @@ button:disabled{opacity:.5;cursor:default}
 .hgrid .me{outline:3px solid var(--gold);outline-offset:-1px;color:#fff;background:#222}
 .legend{display:flex;gap:14px;font-size:13px;color:var(--muted);margin-top:6px;flex-wrap:wrap}
 .legend i{display:inline-block;width:12px;height:12px;border-radius:3px;margin-right:5px;vertical-align:-1px}
+#study{padding-top:12px}
+#study h2{font:400 26px/1.1 "Do Hyeon",sans-serif;margin:0 0 10px}
+.sbar,.sline{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:12px}
+.sbar button{display:flex;gap:3px;align-items:center;padding:0 12px}
+.sbar button[aria-pressed=true],.sline button[aria-pressed=true]{background:var(--felt);border-color:var(--felt);color:#fff}
+.mini{display:inline-flex;width:24px;height:32px;border-radius:4px;background:#fffef9;color:#1b1b1b;align-items:center;justify-content:center;font:400 16px/1 "Do Hyeon",sans-serif;border:1px solid #ccc}
+.mini.red{color:#d0213b}
+.sline button{font-size:14px;min-height:44px}
+.sgrid{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr);gap:20px;align-items:start}
+@media(max-width:900px){.sgrid{grid-template-columns:minmax(0,1fr)}}
+.matrix{display:grid;grid-template-columns:repeat(13,minmax(0,1fr));gap:2px;background:var(--rail);padding:2px;border-radius:8px}
+.matrix button{aspect-ratio:1;min-height:0;padding:0;border:0;border-radius:2px;font:600 12px "Noto Sans KR",sans-serif;color:#fff;text-shadow:0 1px 2px rgba(0,0,0,.6);background:#3a4a42;position:relative}
+.matrix button.empty{background:light-dark(#e9e2d3,#1b2c23);color:var(--muted);text-shadow:none;font-weight:400}
+.matrix button.sel{outline:3px solid var(--gold);outline-offset:-2px;z-index:1}
+@media(max-width:600px){.matrix button{font-size:9px}}
+.stack{display:flex;height:22px;border-radius:6px;overflow:hidden}
+.stack span{display:block;height:100%}
+.combos{display:grid;gap:6px;margin-top:8px}
+.combo{display:grid;grid-template-columns:5.5em minmax(0,1fr) 4.5em;gap:8px;align-items:center;font-size:14px}
 footer{border-top:1px solid var(--line);padding:18px 0 30px;font-size:13px;color:var(--muted)}
 @media(prefers-reduced-motion:no-preference){.result{animation:up .25s ease-out}@keyframes up{from{opacity:0;transform:translateY(6px)}}}
 </style>
@@ -84,12 +104,20 @@ footer{border-top:1px solid var(--line);padding:18px 0 30px;font-size:13px;color
 <body>
 <header><div class="wrap top">
   <h1>포커 GTO 연습장</h1>
-  <nav><a href="#preflop" id="nav-preflop">프리플랍</a><a href="#flop" id="nav-flop">플랍</a></nav>
+  <nav><a href="#study" id="nav-study">스터디</a><a href="#preflop" id="nav-preflop">프리플랍 연습</a><a href="#flop" id="nav-flop">플랍 연습</a></nav>
   <div class="score" id="score">아직 푼 문제 없음</div>
 </div></header>
 
 <main class="wrap">
-  <div class="grid">
+  <section id="study" hidden>
+    <div class="sbar" id="boards"></div>
+    <div class="sline" id="lines"></div>
+    <div class="sgrid">
+      <div><div class="matrix" id="matrix"></div><div class="legend" id="mlegend"></div></div>
+      <aside class="panel" id="sinfo"></aside>
+    </div>
+  </section>
+  <div class="grid" id="practice">
     <div id="tablewrap"><div class="table" id="table"><div class="line">불러오는 중...</div></div></div>
     <div id="actwrap">
       <div class="actions" id="actions"></div>

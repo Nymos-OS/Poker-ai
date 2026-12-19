@@ -353,14 +353,71 @@ function answerFlop(i) {
   $('next').onclick = showFlop;
 }
 
+// ------------------------------------------------------------ 스터디
+const ACOLOR = a => a === '폴드' ? '#5b7fa6' : a === '체크' || a === '콜' ? '#2f9e5b' : a.startsWith('베팅') ? '#e8743b' : a.startsWith('레이즈') ? '#d64045' : '#7a1f2b';
+const study = { s: 0, n: 0, cls: null };
+const clsOf = h => { const a = h[0], b = h[2]; return a === b ? a + b : a + b + (h[1] === h[3] ? 's' : 'o'); };
+const stackHtml = (actions, probs) => `<div class="stack">${actions.map((a, i) => `<span style="width:${probs[i] * 100}%;background:${ACOLOR(a)}" title="${esc(a)} ${pct(probs[i])}"></span>`).join('')}</div>`;
+const miniCard = c => { const s = SUITS[c & 3]; return `<span class="mini${s === 'h' || s === 'd' ? ' red' : ''}">${RANKS[c >> 2] === 'T' ? '10' : RANKS[c >> 2]}${SYM[s]}</span>`; };
+
+function showStudy() {
+  const spot = SPOTS[study.s], node = spot.nodes[study.n];
+  $('boards').innerHTML = SPOTS.map((sp, i) => `<button data-s="${i}" aria-pressed="${i === study.s}" title="${esc(sp.desc)}">${boardCards(sp.board).map(miniCard).join('')}</button>`).join('');
+  const names = ['BB 첫 액션', 'BB 체크 → BTN', 'BB 체크 → BTN 베팅 → BB'];
+  $('lines').innerHTML = spot.nodes.map((n, i) => `<button data-n="${i}" aria-pressed="${i === study.n}">${esc(names[i] || n.path.join(' → '))}</button>`).join('');
+  // 핸드 종류별로 모으기
+  const agg = {};
+  for (const h of node.hands) {
+    const c = clsOf(h[0]);
+    const g = agg[c] || (agg[c] = { w: 0, p: node.actions.map(() => 0), hands: [] });
+    g.w += h[1]; h[2].forEach((p, i) => g.p[i] += p * h[1]); g.hands.push(h);
+  }
+  const cells = [];
+  for (let i = 12; i >= 0; i--) for (let j = 12; j >= 0; j--) {
+    const n = i === j ? RANKS[i] + RANKS[j] : i > j ? RANKS[i] + RANKS[j] + 's' : RANKS[j] + RANKS[i] + 'o';
+    const g = agg[n];
+    if (!g || g.w < 1e-3) { cells.push(`<button class="empty" data-c="${n}">${n.slice(0, 2)}</button>`); continue; }
+    const probs = g.p.map(x => x / g.w);
+    let acc = 0;
+    const stops = node.actions.map((a, k) => { const from = acc; acc += probs[k] * 100; return `${ACOLOR(a)} ${from}% ${acc}%`; }).join(',');
+    cells.push(`<button data-c="${n}" class="${n === study.cls ? 'sel' : ''}" style="background:linear-gradient(to top,${stops})" title="${n}">${n.slice(0, 2)}</button>`);
+  }
+  $('matrix').innerHTML = cells.join('');
+  $('mlegend').innerHTML = node.actions.map(a => `<span><i style="background:${ACOLOR(a)}"></i>${esc(a)}</span>`).join('') + '<span>빈 칸 = 이 상황에서 들고 있지 않은 핸드 · 위쪽 삼각형 수딧, 아래쪽 오프수딧</span>';
+  const who = node.player === 'OOP' ? spot.oop : spot.ip;
+  let html = `<h2>${esc(who)} 차례 · 팟 ${node.pot.toFixed(1)}BB</h2>
+    <p class="note">${esc(spot.name)} · ${esc(spot.desc)} · ${esc(LINE(node.path, spot.oop, spot.ip))}</p>
+    <h3>레인지 전체 전략</h3>${stackHtml(node.actions, node.summary)}
+    ${rows(node.actions.map((a, i) => [a, node.summary[i]]))}`;
+  if (study.cls && agg[study.cls]) {
+    const g = agg[study.cls];
+    const opp = node.opp.map(([hh, w]) => { const c = handCards(hh); return [c[0], c[1], w]; });
+    const board = boardCards(spot.board);
+    html += `<h3>${esc(study.cls)} 무늬별 (승률은 상대 레인지 기준)</h3><div class="combos">${g.hands.map(h => {
+      const hc = handCards(h[0]);
+      const eq = equityVsRange(hc, board, opp, 1200);
+      return `<div class="combo"><span>${hc.map(miniCard).join('')}</span>${stackHtml(node.actions, h[2])}<b>${pct(eq)}</b></div>`;
+    }).join('')}</div>
+    <p class="note">막대 색은 표 아래 범례와 같아. 오른쪽 숫자는 그 핸드의 상대 레인지 대비 승률이야.</p>`;
+  } else html += `<p class="note">표에서 핸드를 누르면 무늬별 전략과 상대 레인지 대비 승률이 나와.</p>`;
+  html += `<p class="note">이 스팟 솔버 오차: 팟의 ${spot.expl}%</p>`;
+  $('sinfo').innerHTML = html;
+}
+$('boards').addEventListener('click', e => { const b = e.target.closest('button'); if (b) { study.s = +b.dataset.s; study.cls = null; showStudy(); } });
+$('lines').addEventListener('click', e => { const b = e.target.closest('button'); if (b) { study.n = +b.dataset.n; showStudy(); } });
+$('matrix').addEventListener('click', e => { const b = e.target.closest('button'); if (b) { study.cls = b.dataset.c; showStudy(); } });
+
 // ------------------------------------------------------------ 라우팅
 let cur = null;
 function route() {
-  const mode = location.hash === '#flop' ? 'flop' : 'preflop';
-  for (const m of ['preflop', 'flop']) {
+  const mode = location.hash === '#flop' ? 'flop' : location.hash === '#preflop' ? 'preflop' : 'study';
+  $('study').hidden = mode !== 'study';
+  $('practice').hidden = mode === 'study';
+  for (const m of ['study', 'preflop', 'flop']) {
     if (m === mode) $('nav-' + m).setAttribute('aria-current', 'page'); else $('nav-' + m).removeAttribute('aria-current');
   }
   document.querySelector('.toggle').style.display = mode === 'flop' ? '' : 'none';
+  if (mode === 'study') { study.n = Math.min(study.n, SPOTS[study.s].nodes.length - 1); return showStudy(); }
   (mode === 'flop' ? showFlop : showPreflop)();
 }
 $('actions').addEventListener('click', e => {
