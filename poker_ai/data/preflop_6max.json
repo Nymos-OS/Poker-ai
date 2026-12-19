@@ -1,0 +1,15 @@
+{
+  "_설명": "6인 캐시게임 100BB 기본 차트 (검증 전 초안). 오픈은 2.5BB 레이즈, 나머지는 폴드. 나중에 솔버 결과로 교체 예정.",
+  "open": {
+    "UTG": "66+,A9s+,A5s-A4s,KTs+,QTs+,JTs,T9s,98s,AJo+,KQo",
+    "HJ": "55+,A7s+,A5s-A3s,K9s+,Q9s+,J9s+,T9s,98s,87s,ATo+,KJo+,QJo",
+    "CO": "33+,A2s+,K7s+,Q8s+,J8s+,T8s+,97s+,87s,76s,65s,A9o+,KTo+,QTo+,JTo",
+    "BTN": "22+,A2s+,K3s+,Q5s+,J7s+,T7s+,96s+,86s+,75s+,64s+,54s,A4o+,K9o+,Q9o+,J9o+,T9o,98o",
+    "SB": "22+,A2s+,K5s+,Q7s+,J8s+,T8s+,97s+,86s+,75s+,65s,54s,A7o+,KTo+,QTo+,JTo"
+  },
+  "bb_vs_btn": {
+    "_설명": "BTN 2.5BB 오픈에 BB 대응",
+    "3bet": "TT+,AJs+,KQs,A5s-A4s,AQo+",
+    "call": "22-99,A6s-ATs,A3s-A2s,K2s-KJs,Q4s-QJs,J6s-JTs,T6s-T9s,96s-98s,85s-87s,74s-76s,64s-65s,53s-54s,43s,A2o-AJo,K7o-KQo,Q8o-QJo,J8o-JTo,T8o-T9o,97o-98o,87o"
+  }
+}

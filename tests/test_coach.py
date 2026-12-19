@@ -33,3 +33,17 @@ def test_summary():
     ses.add(Decision(1, "플랍", "AhKh", "", "체크 상황", "체크", "베팅", MISTAKE, 10))
     out = ses.summary()
     assert "실수 1" in out[0]
+
+
+def test_preflop_drill():
+    import random
+    from poker_ai.preflop import OPEN, make_question, explain
+    from poker_ai.ranges import parse_classes, range_percent
+    assert len(parse_classes("AA,AKs,AKo")) == 3
+    assert abs(range_percent(parse_classes("22+")) - 78 / 1326) < 1e-9
+    assert "AA" in OPEN["UTG"] and "72o" not in OPEN["BTN"]
+    rng = random.Random(0)
+    for _ in range(50):
+        q = make_question(rng)
+        assert q.answer in q.options
+        assert explain(q)

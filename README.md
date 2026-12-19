@@ -19,7 +19,20 @@ python play.py                         # AI와 대결 (--show-ai 를 붙이면 A
 충분히 강해지려면 수십만~수백만 회가 필요하다. 밤새 돌려두는 걸 추천:
 `python train.py -n 2000000 --eval-every 100000`
 
-## 연습 모드 (사람이 AI로 배우기)
+## 6인 기준 연습 문제 (추천)
+
+```powershell
+python drill.py preflop     # 포지션별 오픈 / BB 디펜스 (레이즈, 콜, 3벳, 폴드)
+python drill.py flop        # 솔버로 푼 BTN vs BB 플랍 스팟
+```
+
+- **프리플랍**: `poker_ai/data/preflop_6max.json` 기본 차트 기준 (검증 전 초안, 나중에 솔버 결과로 교체 예정).
+  헷갈리는 경계 핸드 위주로 출제하고, 포지션별 레인지 크기와 왜 그런지 해설
+- **플랍**: `spots/solutions/` 에 미리 풀어둔 스팟에서 출제. 내 핸드의 솔버 전략, 레인지 전체 전략,
+  같은 종류의 다른 무늬 핸드 전략을 같이 보여준다
+- 스팟 추가로 풀기: `python tools/solve_spots.py` (플랍 하나에 메모리 약 5GB, 4코어 기준 약 10분)
+
+## 1:1 연습 모드 (AI와 한 판씩)
 
 ```powershell
 python practice.py           # AI와 두면서 내 선택마다 채점 + 해설
