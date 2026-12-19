@@ -168,18 +168,118 @@ function wtl([w, t, l]) {
   return `<div class="bar">${seg(w, 'var(--good)', '이김')}${seg(t, '#8a8f8c', '비김')}${seg(l, 'var(--bad)', '짐')}</div>`;
 }
 
-// ------------------------------------------------------------ 점수
+
+// ------------------------------------------------------------ 라벨, 핸드 분류
+/** "베팅 1.8 (33%)" → "베팅 33%", "레이즈 6.1" → "레이즈" */
+const shortA = a => a.replace(/^베팅 [\d.]+ \((\d+)%\)$/, '베팅 $1%').replace(/^(레이즈|올인) [\d.]+$/, '$1');
+/** 화면용: 금액에 BB 붙이기 */
+const showA = a => a.replace(/^(베팅|레이즈|올인) ([\d.]+)/, '$1 $2BB');
+const ACOLOR = a => a === '폴드' ? '#5b7fa6' : a === '체크' || a === '콜' ? '#2f9e5b' : a.startsWith('베팅') ? '#e8743b' : a.startsWith('레이즈') ? '#d64045' : '#7a1f2b';
+const whoOf = (spot, node) => node.player === 'OOP' ? spot.oop : spot.ip;
+/** 라인 이름 = 스팟이 달라도 같은 상황이면 같은 이름 (분석에서 묶는 기준) */
+function lineName(spot, node) {
+  const who = whoOf(spot, node);
+  if (!node.path.length) return `${who} 첫 액션`;
+  return node.path.map((a, i) => `${i % 2 ? spot.ip : spot.oop} ${shortA(a)}`).join(' → ') + ` → ${who}`;
+}
+const LINE = (spot, node) => node.path.length ? node.path.map((a, i) => `${i % 2 ? spot.ip : spot.oop} ${showA(a)}`).join(' → ') : '플랍이 깔렸고 네가 먼저 액션해.';
+
+const HCLASSES = ['트립스 이상', '투페어', '오버페어', '탑페어', '미들 페어', '약한 페어', '드로우', '에어'];
+/** 보드 대비 내 핸드 분류 */
+function handClass(hole, board) {
+  const c = category(evaluate([...hole, ...board])), bc = category(evaluate(board));
+  if (c >= 3 && c > bc) return '트립스 이상';
+  if (c === 2 && bc === 0) return '투페어';
+  const r1 = hole[0] >> 2, r2 = hole[1] >> 2;
+  const br = [...new Set(board.map(x => x >> 2))].sort((a, b) => b - a);
+  if (r1 === r2 && !br.includes(r1)) {
+    if (r1 > br[0]) return '오버페어';
+    return r1 > br[br.length - 1] ? '미들 페어' : '약한 페어';
+  }
+  const hit = [r1, r2].filter(r => br.includes(r));
+  if (hit.length) {
+    const i = br.indexOf(Math.max(...hit));
+    return i === 0 ? '탑페어' : i === 1 && br.length > 2 ? '미들 페어' : '약한 페어';
+  }
+  const d = draws([...hole, ...board]);
+  return d.fd || d.oe ? '드로우' : '에어';
+}
+const evTotal = h => h[3].length ? h[2].reduce((s, p, i) => s + p * h[3][i], 0) : 0;
+
+// ------------------------------------------------------------ 채점 (EV 손실)
+const GRADES = [
+  { k: 'best', name: '최선', max: 1, color: '#2f9e5b' },
+  { k: 'good', name: '좋음', max: 3, color: '#7cb342' },
+  { k: 'inacc', name: '부정확', max: 8, color: '#d9a400' },
+  { k: 'mistake', name: '실수', max: 20, color: '#e8743b' },
+  { k: 'blunder', name: '큰 실수', max: Infinity, color: '#d64045' },
+];
+const GRADE = Object.fromEntries(GRADES.map(g => [g.k, g]));
+/** h = [hand, weight, strategy, ev]. 손실은 BB, 팟 대비 %. 솔버가 20% 이상 쓰는 액션은 손실 0으로 본다 (이론상 EV가 같음). */
+function gradeEV(h, i, pot) {
+  const ev = h[3], best = Math.max(...ev);
+  const loss = h[2][i] >= 0.2 ? 0 : Math.max(0, best - ev[i]);
+  const lp = loss / pot * 100;
+  return { g: GRADES.find(g => lp <= g.max), loss, lp, score: Math.round(100 * Math.exp(-lp / 12)) };
+}
+
+// ------------------------------------------------------------ 기록 저장 (로그인하면 계정에, 아니면 이 브라우저에)
+const store = {
+  recs: [], db: null, uid: null, saving: false, dirty: new Set(),
+  key: 'poker-gto-history-v1',
+  async init() {
+    try { this.recs = JSON.parse(localStorage.getItem(this.key) || '[]'); } catch { this.recs = []; }
+    try {
+      if (!window.claude) return;
+      const [db, user] = await Promise.all([claude.use('db'), claude.use('user')]);
+      if (!db || !user) return;
+      const uid = await user.id(); if (!uid) return;
+      const snap = await db.collection('data/users/' + uid).get();
+      if (snap.metadata && snap.metadata.fromCache) { /* 캐시만 있으면 합치기만 */ }
+      const remote = [];
+      snap.docs.forEach(d => { const v = d.data(); if (Array.isArray(v.recs)) remote.push(...v.recs); });
+      const seen = new Set(remote.map(r => r.t));
+      const local = this.recs.filter(r => !seen.has(r.t));
+      this.db = db; this.uid = uid;
+      this.recs = [...remote, ...local].sort((a, b) => a.t - b.t);
+      local.forEach(r => this.dirty.add(this.day(r.t)));
+      this.flush();
+      if (location.hash === '#analyze') showAnalyze();
+    } catch (e) { console.log('기록 동기화 안 됨', e); }
+  },
+  day: t => 'd' + new Date(t).toISOString().slice(0, 10).replace(/-/g, ''),
+  add(r) {
+    this.recs.push(r);
+    if (this.recs.length > 5000) this.recs.splice(0, this.recs.length - 5000);
+    try { localStorage.setItem(this.key, JSON.stringify(this.recs)); } catch { }
+    this.dirty.add(this.day(r.t)); this.flush();
+  },
+  async flush() {
+    if (!this.db || this.saving || !this.dirty.size) return;
+    this.saving = true;
+    try {
+      while (this.dirty.size) {
+        const d = [...this.dirty][0]; this.dirty.delete(d);
+        const recs = this.recs.filter(r => this.day(r.t) === d).slice(-800);
+        await this.db.doc(`data/users/${this.uid}/${d}`).set({ recs });
+      }
+    } catch (e) { console.log('저장 실패', e); }
+    this.saving = false;
+  },
+  async clear() {
+    const days = [...new Set(this.recs.map(r => this.day(r.t)))];
+    this.recs = []; this.dirty.clear();
+    try { localStorage.removeItem(this.key); } catch { }
+    if (this.db) for (const d of days) { try { await this.db.doc(`data/users/${this.uid}/${d}`).delete(); } catch { } }
+  },
+};
+
+// ------------------------------------------------------------ 점수 (이번 접속)
 const stats = { n: 0, total: 0 };
 function addScore(s) {
   stats.n++; stats.total += s;
-  $('score').textContent = `푼 문제 ${stats.n}개 · 평균 ${Math.round(stats.total / stats.n)}점`;
+  $('score').textContent = `이번에 푼 문제 ${stats.n}개 · GTO 점수 ${Math.round(stats.total / stats.n)}`;
 }
-function gradeOf(probs, i) {
-  const p = probs[i], best = Math.max(...probs);
-  const label = (p >= 0.35 || p >= best * 0.8) ? 'good' : p >= 0.10 ? 'mixed' : 'bad';
-  return { label, score: best ? Math.round(100 * p / best) : 0 };
-}
-const VERDICT = { good: '좋음', mixed: '괜찮음 (섞어 쓰는 선택)', bad: '실수' };
 
 // ------------------------------------------------------------ 프리플랍
 let PRE, EQ, ORDER, OPEN = {}, BB3, BBC;
@@ -200,13 +300,13 @@ function preQuestion() {
   } else hand = ORDER[(rng() * 169) | 0];
   const opts = open ? [['r', '레이즈 2.5BB'], ['f', '폴드']] : [['3', '3벳 11BB'], ['c', '콜'], ['f', '폴드']];
   const ans = open ? (OPEN[pos].has(hand) ? 'r' : 'f') : BB3.has(hand) ? '3' : BBC.has(hand) ? 'c' : 'f';
-  // 실제 카드 한 쌍 뽑기
   const combo = classCombos(hand)[(rng() * classCombos(hand).length) | 0];
   return { open, pos, hand, opts, ans, combo };
 }
 
 function showPreflop() {
   const q = preQuestion(); cur = { mode: 'preflop', q, done: false };
+  $('drill').innerHTML = '';
   $('table').innerHTML = `
     <div class="spot">6인 캐시게임 · 100BB · 블라인드 0.5/1</div>
     <div class="line">${q.open ? `너는 <b>${POS_KO[q.pos]}</b>. 앞사람들이 모두 폴드했어.` : `너는 <b>빅 블라인드</b>. 버튼이 2.5BB로 오픈, 스몰 블라인드는 폴드.`}</div>
@@ -241,6 +341,7 @@ function answerPreflop(k) {
   const ok = k === q.ans;
   addScore(ok ? 100 : 0);
   const name = o => q.opts.find(x => x[0] === o)[1];
+  store.add({ t: Date.now(), m: 'p', pos: q.pos, h: q.hand, a: name(k), ans: name(q.ans), ok });
   const grid = [];
   for (let i = 12; i >= 0; i--) for (let j = 12; j >= 0; j--) {
     const n = i === j ? RANKS[i] + RANKS[j] : i > j ? RANKS[i] + RANKS[j] + 's' : RANKS[j] + RANKS[i] + 'o';
@@ -251,7 +352,7 @@ function answerPreflop(k) {
     grid.push(`<div class="${c}">${n.slice(0, 2)}</div>`);
   }
   $('actions').querySelectorAll('button').forEach(b => b.disabled = true);
-  $('result').innerHTML = `<div class="result ${ok ? 'good' : 'bad'}">
+  $('result').innerHTML = `<div class="result ${ok ? 'best' : 'blunder'}">
     <div class="verdict">${ok ? '정답' : '오답'}</div>
     <div>나: ${name(k)} · 차트: <b>${name(q.ans)}</b></div>
     <h3>${q.open ? POS_KO[q.pos] + ' 오픈 차트' : 'BB 대응 차트 (버튼 오픈 상대)'}</h3>
@@ -261,33 +362,74 @@ function answerPreflop(k) {
   $('next').onclick = showPreflop;
 }
 
-// ------------------------------------------------------------ 플랍
+// ------------------------------------------------------------ 플랍 연습
 let SPOTS = [];
-const LINE = (path, oop, ip) => path.length ? path.map((a, i) => `${i % 2 ? ip : oop} ${a}`).join(' → ') : '플랍이 깔렸고 네가 먼저 액션해.';
+/** 연습 범위: board(보드 문자열), line(라인 이름), cls(핸드 분류), exact({board, path, hand}) */
+const drill = { board: '', line: '', cls: '', exact: null };
 
 function actionNote(label, node) {
-  const nums = label.match(/[\d.]+/g);
   const pot = node.pot;
   const last = node.path[node.path.length - 1] || '';
   const facing = /베팅|레이즈|올인/.test(last) ? parseFloat(last.match(/[\d.]+/)[0]) : 0;
   if (label === '폴드') return '더 잃지 않고 포기';
   if (label === '체크') return '공짜로 다음 카드 보기';
   if (label === '콜') return `승률 ${pct(facing / (pot + facing))} 이상이면 이득`;
-  const amt = parseFloat(nums[0]);
-  const be = amt / (pot + amt);
-  return `상대가 ${pct(be)} 이상 접으면 블러프로도 이득`;
+  const amt = parseFloat(label.match(/[\d.]+/)[0]);
+  return `상대가 ${pct(amt / (pot + amt))} 이상 접으면 블러프로도 이득`;
+}
+
+function drillBar(retry) {
+  const lines = [...new Set(SPOTS.flatMap(sp => sp.nodes.map(n => lineName(sp, n))))];
+  const opt = (v, label, sel) => `<option value="${esc(v)}"${v === sel ? ' selected' : ''}>${esc(label)}</option>`;
+  $('drill').innerHTML = `
+    <label>보드 <select id="d-board">${opt('', '전체 보드', drill.board)}${SPOTS.map(sp => opt(sp.board, `${boardCards(sp.board).map(cardText).join(' ')} · ${sp.desc}`, drill.board)).join('')}</select></label>
+    <label>상황 <select id="d-line">${opt('', '전체 상황', drill.line)}${lines.map(l => opt(l, l, drill.line)).join('')}</select></label>
+    <label>핸드 <select id="d-cls">${opt('', '전체 핸드', drill.cls)}${HCLASSES.map(c => opt(c, c, drill.cls)).join('')}</select></label>
+    ${retry ? '<span class="chip-note">틀렸던 문제 다시 풀기</span>' : ''}`;
+}
+$('drill').addEventListener('change', e => {
+  const id = e.target.id; if (!id) return;
+  drill[id.slice(2)] = e.target.value; drill.exact = null; showFlop();
+});
+
+/** 조건에 맞는 문제 하나 뽑기: [spot, node, hand] */
+function pickFlop() {
+  if (drill.exact) {
+    const sp = SPOTS.find(s => s.board === drill.exact.board);
+    const nd = sp && sp.nodes.find(n => n.path.join('|') === drill.exact.path);
+    const h = nd && nd.hands.find(x => x[0] === drill.exact.hand);
+    drill.exact = null;
+    if (h) return [sp, nd, h];
+  }
+  const cand = [];
+  for (const sp of SPOTS) {
+    if (drill.board && sp.board !== drill.board) continue;
+    const board = boardCards(sp.board);
+    for (const nd of sp.nodes) {
+      if (drill.line && lineName(sp, nd) !== drill.line) continue;
+      const hs = drill.cls ? nd.hands.filter(h => handClass(handCards(h[0]), board) === drill.cls) : nd.hands;
+      if (!hs.length) continue;
+      // 자주 나오는 상황일수록 자주. 첫 액션은 대부분 체크라 조금 덜.
+      cand.push([sp, nd, hs, (nd.path.length ? 1 : 0.5) * Math.sqrt(nd.reach || 1)]);
+    }
+  }
+  if (!cand.length) return null;
+  const [sp, nd, hs] = sampler(cand.map(c => [c, 0, c[3]]))()[0];
+  return [sp, nd, sampler(hs.map(h => [h, 0, h[1]]))()[0]];
 }
 
 function showFlop() {
   if (!SPOTS.length) { $('table').innerHTML = '<div class="line">플랍 데이터를 못 불러왔어.</div>'; return; }
-  const spot = SPOTS[(rng() * SPOTS.length) | 0];
-  const ws = spot.nodes.map((_, i) => i === 0 ? 0.15 : 1);
-  let x = rng() * ws.reduce((a, b) => a + b, 0), ni = 0;
-  while (x > ws[ni]) { x -= ws[ni]; ni++; }
-  const node = spot.nodes[ni];
-  const pickH = sampler(node.hands.map(h => [h, 0, h[1]]));
-  const h = pickH()[0];
-  const me = node.player === 'OOP' ? spot.oop : spot.ip;
+  const retry = !!drill.exact;
+  const pick = pickFlop();
+  drillBar(retry);
+  if (!pick) {
+    $('table').innerHTML = '<div class="line">이 조건에 맞는 문제가 없어. 조건을 바꿔줘.</div>';
+    $('actions').innerHTML = ''; $('result').innerHTML = ''; $('info').innerHTML = '';
+    return;
+  }
+  const [spot, node, h] = pick;
+  const me = whoOf(spot, node);
   const hole = handCards(h[0]), board = boardCards(spot.board);
   const opp = node.opp.map(([hh, w]) => { const c = handCards(hh); return [c[0], c[1], w]; });
   cur = { mode: 'flop', spot, node, h, hole, board, opp, me, done: false };
@@ -295,22 +437,19 @@ function showFlop() {
     <div class="spot">${esc(spot.name)} · ${esc(spot.desc)}</div>
     ${cardsHtml(board)}
     <div><span class="pot"><span class="chip"></span>팟 ${node.pot.toFixed(1)}BB</span></div>
-    <div class="line">${esc(LINE(node.path, spot.oop, spot.ip))}</div>
+    <div class="line">${esc(LINE(spot, node))}</div>
     ${cardsHtml(hole, true)}
     <div class="who">너는 <b>${esc(me)}</b> (${node.player === 'OOP' ? '먼저 액션하는 자리' : '나중에 액션하는 자리'})</div>`;
-  $('actions').innerHTML = node.actions.map((a, i) => `<button class="act${a === '폴드' ? ' fold' : a === '콜' || a === '체크' ? ' call' : ''}" data-k="${i}">${esc(a)}</button>`).join('');
+  $('actions').innerHTML = node.actions.map((a, i) => `<button class="act${a === '폴드' ? ' fold' : a === '콜' || a === '체크' ? ' call' : ''}" data-k="${i}">${esc(showA(a))}</button>`).join('');
   $('result').innerHTML = '';
   const eq = equityVsRange(hole, board, opp, 4000);
   const now = nowVsRange(hole, board, opp);
   const mix = rangeMix(board, opp, hole);
   const o = outs(hole, board);
-  const made = CAT[category(evaluate([...hole, ...board]))];
-  const dr = draws([...hole, ...board]);
-  const drawTxt = [dr.fd && '플러시 드로우', dr.oe && '양방 스트레이트 드로우'].filter(Boolean).join(', ');
   const opponent = node.player === 'OOP' ? spot.ip : spot.oop;
   $('info').innerHTML = `<h2>고르기 전에 보기</h2>
     <div class="big">${pct(eq)}<small>${esc(opponent)} 레인지 상대 승률 (리버까지)</small></div>
-    <p class="note">지금 내 핸드: ${made}${drawTxt ? ', ' + drawTxt : ''}</p>
+    <p class="note">지금 내 핸드: <b>${handClass(hole, board)}</b> (${CAT[category(evaluate([...hole, ...board]))]})</p>
     <h3>지금 이 순간, ${esc(opponent)}가 들고 있을 핸드들과 비교</h3>
     ${wtl(now)}
     <h3>${esc(opponent)} 레인지 구성</h3>
@@ -318,106 +457,250 @@ function showFlop() {
     <h3>다음 카드</h3>
     <p class="note">족보가 좋아지는 카드 ${o}장 · 턴에 ${pct(o / 47)}, 리버까지 ${pct(1 - (1 - o / 47) * (1 - o / 46))}</p>
     <h3>액션별 기준</h3>
-    ${node.actions.map(a => `<div class="row" style="grid-template-columns:7.5em minmax(0,1fr)"><span>${esc(a)}</span><span class="note">${esc(actionNote(a, node))}</span></div>`).join('')}
+    ${node.actions.map(a => `<div class="row" style="grid-template-columns:7.5em minmax(0,1fr)"><span>${esc(showA(a))}</span><span class="note">${esc(actionNote(a, node))}</span></div>`).join('')}
     <div id="peekbox"></div>`;
   renderPeek();
 }
 
 function renderPeek() {
-  const box = $('peekbox'); if (!box || cur.mode !== 'flop') return;
-  box.innerHTML = $('peek').checked && !cur.done ? `<h3>AI(솔버) 추천</h3>${rows(cur.node.actions.map((a, i) => [a, cur.h[2][i]]))}` : '';
+  const box = $('peekbox'); if (!box || !cur || cur.mode !== 'flop') return;
+  box.innerHTML = $('peek').checked && !cur.done ? `<h3>AI(솔버) 추천</h3>${rows(cur.node.actions.map((a, i) => [showA(a), cur.h[2][i]]))}` : '';
+}
+
+/** 액션별 비율·EV·손실 표 */
+function evTable(actions, h, chosen, pot) {
+  const best = Math.max(...h[3]);
+  return `<table class="evt"><thead><tr><th>액션</th><th>솔버 비율</th><th>EV</th><th>손실</th></tr></thead><tbody>${actions.map((a, k) => {
+    const loss = best - h[3][k];
+    return `<tr class="${k === chosen ? 'me' : ''}"><td><i style="background:${ACOLOR(a)}"></i>${esc(showA(a))}</td><td><div class="track"><div class="fill" style="width:${h[2][k] * 100}%;background:${ACOLOR(a)}"></div></div>${pct(h[2][k])}</td><td>${h[3][k].toFixed(2)}</td><td>${loss < 0.005 ? '-' : '−' + loss.toFixed(2)}<small>${loss < 0.005 ? '' : ` (${(loss / pot * 100).toFixed(1)}%)`}</small></td></tr>`;
+  }).join('')}</tbody></table>`;
 }
 
 function answerFlop(i) {
   if (cur.done) return; cur.done = true;
-  const { node, h, spot } = cur;
-  const probs = h[2];
-  const g = gradeOf(probs, i);
-  addScore(g.score);
-  const best = probs.indexOf(Math.max(...probs));
+  const { node, h, spot, hole, board } = cur;
+  const r = gradeEV(h, i, node.pot);
+  addScore(r.score);
+  const cls = handClass(hole, board);
+  const bestI = h[3].indexOf(Math.max(...h[3]));
+  store.add({
+    t: Date.now(), m: 'f', b: spot.board, p: node.path.join('|'), ln: lineName(spot, node), h: h[0], c: cls,
+    A: node.actions.map(shortA), ai: i, f: h[2], l: +r.loss.toFixed(3), lp: +r.lp.toFixed(2), s: r.score, g: r.g.k,
+  });
   const kind = h[0][0] + h[0][2];
   const similar = node.hands.filter(x => x[0][0] + x[0][2] === kind && x[0] !== h[0]).slice(0, 5);
   $('actions').querySelectorAll('button').forEach(b => b.disabled = true);
   renderPeek();
-  $('result').innerHTML = `<div class="result ${g.label}">
-    <div class="verdict">${VERDICT[g.label]} · ${g.score}점</div>
-    <div>나: ${esc(node.actions[i])} · 솔버 최선: <b>${esc(node.actions[best])}</b> ${pct(probs[best])}</div>
-    <h3>이 핸드의 솔버 전략</h3>${rows(node.actions.map((a, k) => [a, probs[k]]), i)}
-    <h3>${esc(cur.me)} 레인지 전체로는</h3>${rows(node.actions.map((a, k) => [a, node.summary[k]]))}
+  $('result').innerHTML = `<div class="result ${r.g.k}">
+    <div class="verdict" style="color:${r.g.color}">${r.g.name} · GTO 점수 ${r.score}</div>
+    <div>나: ${esc(showA(node.actions[i]))}${r.loss > 0 ? ` · EV ${r.loss.toFixed(2)}BB 손해 (팟의 ${r.lp.toFixed(1)}%)` : ' · EV 손해 없음'} · 가장 EV 높은 선택: <b>${esc(showA(node.actions[bestI]))}</b></div>
+    <h3>이 핸드의 액션별 비율과 EV (BB)</h3>${evTable(node.actions, h, i, node.pot)}
+    <h3>${esc(cur.me)} 레인지 전체로는</h3>${stackHtml(node.actions, node.summary)}${rows(node.actions.map((a, k) => [showA(a), node.summary[k]]))}
     ${similar.length ? `<h3>같은 종류 다른 무늬</h3><p class="note">${similar.map(x => {
       const b = x[2].indexOf(Math.max(...x[2]));
-      return `${handCards(x[0]).map(cardText).join(' ')}: ${esc(node.actions[b])} ${pct(x[2][b])}`;
+      return `${handCards(x[0]).map(cardText).join(' ')}: ${esc(showA(node.actions[b]))} ${pct(x[2][b])}`;
     }).join(' · ')}</p>` : ''}
-    <p class="note">솔버 정답은 비율로 섞어 쓰는 전략이야. 35% 이상 고르는 선택이면 좋음, 10% 이상이면 섞어 쓰는 선택으로 봐. 이 스팟 오차는 팟의 ${spot.expl}%.</p>
-    <div class="actions"><button id="next">다음 문제</button></div></div>`;
+    <p class="note">EV는 이 플랍에서 이 핸드로 앞으로 가져갈 칩의 기대값이야 (지금 폴드 = 0). 솔버가 20% 이상 쓰는 액션은 손해 0으로 쳐. 손해가 팟의 1% 이하면 최선, 3% 이하 좋음, 8% 이하 부정확, 20% 이하 실수, 그 위는 큰 실수. 이 보드 솔버 오차는 팟의 ${spot.expl}%.</p>
+    <div class="actions"><button id="next">다음 문제</button><a class="btn" href="#study" id="tostudy">이 상황 스터디에서 보기</a></div></div>`;
   $('next').onclick = showFlop;
+  $('tostudy').onclick = () => { study.s = SPOTS.indexOf(spot); study.n = spot.nodes.indexOf(node); study.cls = clsOf(h[0]); study.hc = ''; };
 }
 
 // ------------------------------------------------------------ 스터디
-const ACOLOR = a => a === '폴드' ? '#5b7fa6' : a === '체크' || a === '콜' ? '#2f9e5b' : a.startsWith('베팅') ? '#e8743b' : a.startsWith('레이즈') ? '#d64045' : '#7a1f2b';
-const study = { s: 0, n: 0, cls: null };
+const study = { s: 0, n: 0, cls: null, view: 'strategy', hc: '' };
 const clsOf = h => { const a = h[0], b = h[2]; return a === b ? a + b : a + b + (h[1] === h[3] ? 's' : 'o'); };
-const stackHtml = (actions, probs) => `<div class="stack">${actions.map((a, i) => `<span style="width:${probs[i] * 100}%;background:${ACOLOR(a)}" title="${esc(a)} ${pct(probs[i])}"></span>`).join('')}</div>`;
+const stackHtml = (actions, probs) => `<div class="stack">${actions.map((a, i) => `<span style="width:${probs[i] * 100}%;background:${ACOLOR(a)}" title="${esc(showA(a))} ${pct(probs[i])}"></span>`).join('')}</div>`;
 const miniCard = c => { const s = SUITS[c & 3]; return `<span class="mini${s === 'h' || s === 'd' ? ' red' : ''}">${RANKS[c >> 2] === 'T' ? '10' : RANKS[c >> 2]}${SYM[s]}</span>`; };
+/** EV를 팟 대비로 색칠: 0 빨강 → 팟 절반 노랑 → 팟 이상 초록 */
+function evColor(ev, pot) {
+  const t = Math.max(0, Math.min(1, ev / pot));
+  const hue = t * 130;
+  return `hsl(${hue} 62% 40%)`;
+}
+
+function aggregate(node, board, filter) {
+  const agg = {};
+  for (const h of node.hands) {
+    if (filter && !filter(h)) continue;
+    const c = clsOf(h[0]);
+    const g = agg[c] || (agg[c] = { w: 0, p: node.actions.map(() => 0), ev: 0, hands: [] });
+    g.w += h[1]; h[2].forEach((p, i) => g.p[i] += p * h[1]); g.ev += evTotal(h) * h[1]; g.hands.push(h);
+  }
+  return agg;
+}
 
 function showStudy() {
   const spot = SPOTS[study.s], node = spot.nodes[study.n];
+  const board = boardCards(spot.board);
   $('boards').innerHTML = SPOTS.map((sp, i) => `<button data-s="${i}" aria-pressed="${i === study.s}" title="${esc(sp.desc)}">${boardCards(sp.board).map(miniCard).join('')}</button>`).join('');
-  const names = ['BB 첫 액션', 'BB 체크 → BTN', 'BB 체크 → BTN 베팅 → BB'];
-  $('lines').innerHTML = spot.nodes.map((n, i) => `<button data-n="${i}" aria-pressed="${i === study.n}">${esc(names[i] || n.path.join(' → '))}</button>`).join('');
-  // 핸드 종류별로 모으기
-  const agg = {};
-  for (const h of node.hands) {
-    const c = clsOf(h[0]);
-    const g = agg[c] || (agg[c] = { w: 0, p: node.actions.map(() => 0), hands: [] });
-    g.w += h[1]; h[2].forEach((p, i) => g.p[i] += p * h[1]); g.hands.push(h);
-  }
+  $('lines').innerHTML = spot.nodes.map((n, i) => `<button data-n="${i}" aria-pressed="${i === study.n}">${esc(lineName(spot, n))}</button>`).join('');
+  $('views').innerHTML = [['strategy', '전략'], ['ev', 'EV']].map(([k, v]) => `<button data-v="${k}" aria-pressed="${study.view === k}">${v}</button>`).join('');
+  const hcOf = {};
+  node.hands.forEach(h => hcOf[h[0]] = handClass(handCards(h[0]), board));
+  const filter = study.hc ? h => hcOf[h[0]] === study.hc : null;
+  const agg = aggregate(node, board, filter);
+  const hasEV = node.hands.length && node.hands[0][3].length;
   const cells = [];
   for (let i = 12; i >= 0; i--) for (let j = 12; j >= 0; j--) {
     const n = i === j ? RANKS[i] + RANKS[j] : i > j ? RANKS[i] + RANKS[j] + 's' : RANKS[j] + RANKS[i] + 'o';
     const g = agg[n];
     if (!g || g.w < 1e-3) { cells.push(`<button class="empty" data-c="${n}">${n.slice(0, 2)}</button>`); continue; }
-    const probs = g.p.map(x => x / g.w);
-    let acc = 0;
-    const stops = node.actions.map((a, k) => { const from = acc; acc += probs[k] * 100; return `${ACOLOR(a)} ${from}% ${acc}%`; }).join(',');
-    cells.push(`<button data-c="${n}" class="${n === study.cls ? 'sel' : ''}" style="background:linear-gradient(to top,${stops})" title="${n}">${n.slice(0, 2)}</button>`);
+    const probs = g.p.map(x => x / g.w), ev = g.ev / g.w;
+    let bg;
+    if (study.view === 'ev' && hasEV) bg = evColor(ev, node.pot);
+    else {
+      let acc = 0;
+      bg = `linear-gradient(to top,${node.actions.map((a, k) => { const from = acc; acc += probs[k] * 100; return `${ACOLOR(a)} ${from}% ${acc}%`; }).join(',')})`;
+    }
+    const title = `${n} · ${node.actions.map((a, k) => `${shortA(a)} ${pct(probs[k])}`).join(', ')}${hasEV ? ` · EV ${ev.toFixed(2)}BB` : ''}`;
+    cells.push(`<button data-c="${n}" class="${n === study.cls ? 'sel' : ''}" style="background:${bg}" title="${esc(title)}">${n.slice(0, 2)}${study.view === 'ev' && hasEV ? `<small>${ev.toFixed(1)}</small>` : ''}</button>`);
   }
   $('matrix').innerHTML = cells.join('');
-  $('mlegend').innerHTML = node.actions.map(a => `<span><i style="background:${ACOLOR(a)}"></i>${esc(a)}</span>`).join('') + '<span>빈 칸 = 이 상황에서 들고 있지 않은 핸드 · 위쪽 삼각형 수딧, 아래쪽 오프수딧</span>';
-  const who = node.player === 'OOP' ? spot.oop : spot.ip;
+  $('mlegend').innerHTML = (study.view === 'ev'
+    ? `<span><i style="background:${evColor(0, 1)}"></i>EV 0</span><span><i style="background:${evColor(0.5, 1)}"></i>팟 절반</span><span><i style="background:${evColor(1, 1)}"></i>팟 이상</span><span>칸 숫자 = 그 핸드의 EV (BB)</span>`
+    : node.actions.map(a => `<span><i style="background:${ACOLOR(a)}"></i>${esc(showA(a))}</span>`).join(''))
+    + `<span>빈 칸 = ${study.hc ? '이 분류에 없는 핸드' : '이 상황에서 들고 있지 않은 핸드'} · 위쪽 삼각형 수딧, 아래쪽 오프수딧</span>`;
+
+  const who = whoOf(spot, node);
+  const totW = node.hands.reduce((s, h) => s + h[1], 0);
+  const rangeEV = hasEV ? node.hands.reduce((s, h) => s + evTotal(h) * h[1], 0) / totW : 0;
+  // 핸드 분류별
+  const byHc = HCLASSES.map(c => {
+    const hs = node.hands.filter(h => hcOf[h[0]] === c);
+    const w = hs.reduce((s, h) => s + h[1], 0);
+    const p = node.actions.map((_, k) => w ? hs.reduce((s, h) => s + h[2][k] * h[1], 0) / w : 0);
+    const ev = w && hasEV ? hs.reduce((s, h) => s + evTotal(h) * h[1], 0) / w : 0;
+    return { c, w: w / totW, p, ev };
+  }).filter(x => x.w > 0.001);
   let html = `<h2>${esc(who)} 차례 · 팟 ${node.pot.toFixed(1)}BB</h2>
-    <p class="note">${esc(spot.name)} · ${esc(spot.desc)} · ${esc(LINE(node.path, spot.oop, spot.ip))}</p>
-    <h3>레인지 전체 전략</h3>${stackHtml(node.actions, node.summary)}
-    ${rows(node.actions.map((a, i) => [a, node.summary[i]]))}`;
+    <p class="note">${esc(spot.name)} · ${esc(spot.desc)} · ${esc(LINE(spot, node))}</p>
+    <h3>레인지 전체 전략${hasEV ? ` · 레인지 EV ${rangeEV.toFixed(2)}BB (팟의 ${pct(rangeEV / node.pot)})` : ''}</h3>${stackHtml(node.actions, node.summary)}
+    ${rows(node.actions.map((a, i) => [showA(a), node.summary[i]]))}
+    <h3>핸드 분류별 (누르면 표에서 그 핸드만)</h3>
+    <div class="hcs">${byHc.map(x => `<button data-h="${esc(x.c)}" aria-pressed="${study.hc === x.c}"><span>${esc(x.c)}</span><span class="note">${pct(x.w)}</span>${stackHtml(node.actions, x.p)}<span class="note">${hasEV ? x.ev.toFixed(1) + 'BB' : ''}</span></button>`).join('')}</div>`;
   if (study.cls && agg[study.cls]) {
     const g = agg[study.cls];
     const opp = node.opp.map(([hh, w]) => { const c = handCards(hh); return [c[0], c[1], w]; });
-    const board = boardCards(spot.board);
     html += `<h3>${esc(study.cls)} 무늬별 (승률은 상대 레인지 기준)</h3><div class="combos">${g.hands.map(h => {
       const hc = handCards(h[0]);
       const eq = equityVsRange(hc, board, opp, 1200);
-      return `<div class="combo"><span>${hc.map(miniCard).join('')}</span>${stackHtml(node.actions, h[2])}<b>${pct(eq)}</b></div>`;
+      return `<div class="combo"><span>${hc.map(miniCard).join('')}</span>${stackHtml(node.actions, h[2])}<b>${pct(eq)}</b>
+        ${hasEV ? `<div class="evs">${node.actions.map((a, k) => `<span${h[2][k] >= 0.2 ? ' class="on"' : ''}>${esc(shortA(a))} ${h[3][k].toFixed(2)}</span>`).join('')}</div>` : ''}</div>`;
     }).join('')}</div>
-    <p class="note">막대 색은 표 아래 범례와 같아. 오른쪽 숫자는 그 핸드의 상대 레인지 대비 승률이야.</p>`;
-  } else html += `<p class="note">표에서 핸드를 누르면 무늬별 전략과 상대 레인지 대비 승률이 나와.</p>`;
-  html += `<p class="note">이 스팟 솔버 오차: 팟의 ${spot.expl}%</p>`;
+    <p class="note">막대 색은 표 아래 범례와 같아. 오른쪽 숫자는 승률, 아래 숫자는 액션별 EV(BB)야. 굵은 글씨가 솔버가 20% 이상 쓰는 액션.</p>`;
+  } else html += `<p class="note">표에서 핸드를 누르면 무늬별 전략, 액션별 EV, 승률이 나와.</p>`;
+  html += `<p class="note">이 보드 솔버 오차: 팟의 ${spot.expl}%</p>`;
   $('sinfo').innerHTML = html;
 }
-$('boards').addEventListener('click', e => { const b = e.target.closest('button'); if (b) { study.s = +b.dataset.s; study.cls = null; showStudy(); } });
+$('boards').addEventListener('click', e => { const b = e.target.closest('button'); if (b) { study.s = +b.dataset.s; study.cls = null; study.n = Math.min(study.n, SPOTS[study.s].nodes.length - 1); showStudy(); } });
 $('lines').addEventListener('click', e => { const b = e.target.closest('button'); if (b) { study.n = +b.dataset.n; showStudy(); } });
+$('views').addEventListener('click', e => { const b = e.target.closest('button'); if (b) { study.view = b.dataset.v; showStudy(); } });
 $('matrix').addEventListener('click', e => { const b = e.target.closest('button'); if (b) { study.cls = b.dataset.c; showStudy(); } });
+$('sinfo').addEventListener('click', e => { const b = e.target.closest('button[data-h]'); if (b) { study.hc = study.hc === b.dataset.h ? '' : b.dataset.h; showStudy(); } });
+
+// ------------------------------------------------------------ 분석
+function groupBy(arr, f) { const m = new Map(); for (const x of arr) { const k = f(x); if (!m.has(k)) m.set(k, []); m.get(k).push(x); } return m; }
+const avg = (arr, f) => arr.reduce((s, x) => s + f(x), 0) / (arr.length || 1);
+let clearArmed = false;
+
+function showAnalyze() {
+  const F = store.recs.filter(r => r.m === 'f'), P = store.recs.filter(r => r.m === 'p');
+  const el = $('analyze');
+  if (!F.length && !P.length) {
+    el.innerHTML = `<div class="panel"><h2>아직 기록이 없어</h2><p>플랍 연습이나 프리플랍 연습을 풀면 여기에 GTO 점수, EV 손실, 약점이 정리돼.</p>
+      <div class="actions" style="justify-content:flex-start"><a class="btn act" href="#flop">플랍 연습 하러 가기</a><a class="btn" href="#preflop">프리플랍 연습</a></div></div>`;
+    return;
+  }
+  let html = '';
+  if (F.length) {
+    const score = Math.round(avg(F, r => r.s));
+    const loss = F.reduce((s, r) => s + r.l, 0);
+    const recent = F.slice(-20), recentScore = Math.round(avg(recent, r => r.s));
+    const dist = GRADES.map(g => [g, F.filter(r => r.g === g.k).length]);
+    html += `<div class="kpis">
+      <div class="kpi"><b>${score}</b><span>GTO 점수 (플랍 ${F.length}문제)</span></div>
+      <div class="kpi"><b>${recentScore}</b><span>최근 ${recent.length}문제 점수</span></div>
+      <div class="kpi"><b>${(loss / F.length).toFixed(2)}</b><span>결정당 평균 EV 손실 (BB)</span></div>
+      <div class="kpi"><b>${loss.toFixed(1)}</b><span>총 EV 손실 (BB)</span></div>
+    </div>
+    <div class="panel"><h2>판정 분포</h2>
+      <div class="bar">${dist.map(([g, n]) => n ? `<span style="width:${n / F.length * 100}%;background:${g.color}" title="${g.name} ${n}">${n / F.length > 0.08 ? g.name + ' ' + n : ''}</span>` : '').join('')}</div>
+      <div class="legend">${dist.map(([g, n]) => `<span><i style="background:${g.color}"></i>${g.name} ${n}</span>`).join('')}</div>
+    </div>`;
+
+    // 약점: 상황 × 핸드 분류
+    const weak = [...groupBy(F, r => r.ln + '\u0000' + r.c)].map(([k, rs]) => {
+      const [ln, c] = k.split('\u0000');
+      return { ln, c, n: rs.length, l: avg(rs, r => r.l), s: avg(rs, r => r.s) };
+    }).filter(x => x.n >= 2 && x.l > 0.01).sort((a, b) => b.l * Math.sqrt(b.n) - a.l * Math.sqrt(a.n)).slice(0, 6);
+    html += `<div class="panel"><h2>약점 (상황 × 핸드)</h2>${weak.length ? `<table class="evt"><thead><tr><th>상황</th><th>핸드</th><th>문제</th><th>평균 손실</th><th>점수</th><th></th></tr></thead><tbody>${weak.map(w => `<tr><td>${esc(w.ln)}</td><td>${esc(w.c)}</td><td>${w.n}</td><td>${w.l.toFixed(2)}BB</td><td>${Math.round(w.s)}</td><td><button class="small" data-drill-line="${esc(w.ln)}" data-drill-cls="${esc(w.c)}">연습</button></td></tr>`).join('')}</tbody></table>` : '<p class="note">같은 상황·핸드 종류로 2문제 이상 틀린 곳이 아직 없어. 더 풀면 보여줄게.</p>'}</div>`;
+
+    // 상황별 빈도 비교
+    const lines = [...groupBy(F, r => r.ln)].sort((a, b) => b[1].length - a[1].length);
+    html += `<div class="panel"><h2>상황별 빈도: 나 vs GTO</h2><p class="note">같은 핸드들을 받았을 때 내가 고른 비율과 솔버 비율이야. 막대 차이가 크면 그 액션을 너무 많이(적게) 쓰는 거야.</p>${lines.map(([ln, rs]) => {
+      const A = rs[0].A;
+      const same = rs.filter(r => r.A.join() === A.join());
+      const mine = A.map((_, k) => same.filter(r => r.ai === k).length / same.length);
+      const gto = A.map((_, k) => avg(same, r => r.f[k]));
+      const diff = A.map((a, k) => [a, mine[k] - gto[k]]).sort((x, y) => Math.abs(y[1]) - Math.abs(x[1]))[0];
+      return `<div class="freq"><div class="fhead"><b>${esc(ln)}</b><span class="note">${rs.length}문제 · 점수 ${Math.round(avg(rs, r => r.s))} · 평균 손실 ${avg(rs, r => r.l).toFixed(2)}BB</span><button class="small" data-drill-line="${esc(ln)}" data-drill-cls="">연습</button></div>
+        <div class="fr"><span>나</span>${stackHtml(A, mine)}</div><div class="fr"><span>GTO</span>${stackHtml(A, gto)}</div>
+        <div class="legend">${A.map((a, k) => `<span><i style="background:${ACOLOR(a)}"></i>${esc(a)} ${pct(mine[k])} / ${pct(gto[k])}</span>`).join('')}</div>
+        ${Math.abs(diff[1]) >= 0.15 && same.length >= 4 ? `<p class="note">‘${esc(diff[0])}’ 비율이 GTO보다 ${Math.round(Math.abs(diff[1]) * 100)}%p ${diff[1] > 0 ? '높아' : '낮아'}.</p>` : ''}</div>`;
+    }).join('')}</div>`;
+
+    // 핸드 분류별
+    const byC = HCLASSES.map(c => [c, F.filter(r => r.c === c)]).filter(x => x[1].length);
+    html += `<div class="panel"><h2>핸드 종류별</h2><table class="evt"><thead><tr><th>핸드</th><th>문제</th><th>점수</th><th>평균 손실</th></tr></thead><tbody>${byC.map(([c, rs]) => `<tr><td>${esc(c)}</td><td>${rs.length}</td><td>${Math.round(avg(rs, r => r.s))}</td><td>${avg(rs, r => r.l).toFixed(2)}BB</td></tr>`).join('')}</tbody></table></div>`;
+
+    // 큰 실수 다시 풀기
+    const worst = F.filter(r => r.l > 0).sort((a, b) => b.l - a.l).slice(0, 8);
+    if (worst.length) html += `<div class="panel"><h2>가장 큰 실수</h2><div class="mistakes">${worst.map((r, i) => `<div class="mk"><span>${boardCards(r.b).map(miniCard).join('')}</span><span>${handCards(r.h).map(miniCard).join('')}</span>
+      <span class="note">${esc(r.ln)}<br>나: ${esc(r.A[r.ai])} · 솔버: ${esc(r.A[r.f.indexOf(Math.max(...r.f))])} · −${r.l.toFixed(2)}BB</span>
+      <button class="small" data-retry="${i}">다시 풀기</button></div>`).join('')}</div></div>`;
+    el._worst = worst;
+  }
+  if (P.length) {
+    const byPos = [...groupBy(P, r => r.pos)];
+    html += `<div class="panel"><h2>프리플랍 (차트 정답률)</h2><table class="evt"><thead><tr><th>자리</th><th>문제</th><th>정답률</th></tr></thead><tbody>${byPos.map(([p, rs]) => `<tr><td>${esc(POS_KO[p] || p)}</td><td>${rs.length}</td><td>${pct(rs.filter(r => r.ok).length / rs.length)}</td></tr>`).join('')}</tbody></table>
+    ${(() => { const wrong = P.filter(r => !r.ok).slice(-8).reverse(); return wrong.length ? `<p class="note">최근 틀린 핸드: ${wrong.map(r => `${esc(r.h)} (${esc(POS_KO[r.pos] || r.pos)}, 정답 ${esc(r.ans)})`).join(' · ')}</p>` : ''; })()}</div>`;
+  }
+  html += `<p class="note">기록은 ${store.db ? '네 계정에 저장돼서 다른 기기에서도 이어져' : '이 브라우저에 저장돼'}. <button class="small" id="clear">${clearArmed ? '정말 지울까? 한 번 더 누르면 지워져' : '기록 지우기'}</button></p>`;
+  el.innerHTML = html;
+}
+$('analyze').addEventListener('click', async e => {
+  const b = e.target.closest('button'); if (!b) return;
+  if (b.id === 'clear') {
+    if (!clearArmed) { clearArmed = true; return showAnalyze(); }
+    clearArmed = false; await store.clear(); return showAnalyze();
+  }
+  if (b.dataset.retry != null) {
+    const r = $('analyze')._worst[+b.dataset.retry];
+    drill.board = ''; drill.line = ''; drill.cls = ''; drill.exact = { board: r.b, path: r.p, hand: r.h };
+    location.hash = '#flop';
+    return;
+  }
+  if (b.dataset.drillLine != null) {
+    drill.board = ''; drill.line = b.dataset.drillLine; drill.cls = b.dataset.drillCls; drill.exact = null;
+    location.hash = '#flop';
+  }
+});
 
 // ------------------------------------------------------------ 라우팅
 let cur = null;
+const MODES = ['study', 'preflop', 'flop', 'analyze'];
 function route() {
-  const mode = location.hash === '#flop' ? 'flop' : location.hash === '#preflop' ? 'preflop' : 'study';
+  const h = location.hash.slice(1);
+  const mode = MODES.includes(h) ? h : 'study';
   $('study').hidden = mode !== 'study';
-  $('practice').hidden = mode === 'study';
-  for (const m of ['study', 'preflop', 'flop']) {
+  $('analyze').hidden = mode !== 'analyze';
+  $('practice').hidden = mode !== 'preflop' && mode !== 'flop';
+  for (const m of MODES) {
     if (m === mode) $('nav-' + m).setAttribute('aria-current', 'page'); else $('nav-' + m).removeAttribute('aria-current');
   }
   document.querySelector('.toggle').style.display = mode === 'flop' ? '' : 'none';
   if (mode === 'study') { study.n = Math.min(study.n, SPOTS[study.s].nodes.length - 1); return showStudy(); }
+  if (mode === 'analyze') return showAnalyze();
   (mode === 'flop' ? showFlop : showPreflop)();
 }
 $('actions').addEventListener('click', e => {
@@ -436,4 +719,5 @@ Promise.all([fetch('data/preflop.json').then(r => r.json()), fetch('data/spots.j
     route();
   })
   .catch(err => { $('table').innerHTML = `<div class="line">데이터를 못 불러왔어: ${esc(err.message)}</div>`; });
+store.init();
 }

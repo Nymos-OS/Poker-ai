@@ -25,7 +25,14 @@ struct Input {
     target_exploitability: f32,
     #[serde(default = "d_depth")]
     dump_depth: usize,
+    /// 16비트 압축 저장 (메모리 절반)
+    #[serde(default)]
+    compress: bool,
+    /// 착취도를 몇 회마다 잴지
+    #[serde(default = "d_check")]
+    check_every: u32,
 }
+fn d_check() -> u32 { 10 }
 fn d_max_raises() -> u32 { 3 }
 fn d_allin() -> f32 { 0.67 }
 fn d_iters() -> u32 { 1000 }
@@ -55,21 +62,23 @@ fn run() -> Result<(), String> {
         sizes: inp.sizes,
         max_raises: inp.max_raises,
         allin_threshold: inp.allin_threshold,
+        compress: inp.compress,
     };
     // 메모리 미리 추정: 핸드 수 0으로 트리 모양만 만들어 노드 수를 센다
     {
         let mut b = gto_solver::tree::Builder::new(&cfg, [0, 0]);
         let root = b.build(&board);
+        let bpe = if cfg.compress { 4 } else { 8 };
         let per_node = |n: &gto_solver::tree::Node| -> usize {
-            fn walk(n: &gto_solver::tree::Node, h: [usize; 2]) -> usize {
+            fn walk(n: &gto_solver::tree::Node, h: [usize; 2], bpe: usize) -> usize {
                 use gto_solver::tree::Node;
                 match n {
-                    Node::Action(a) => a.actions.len() * h[a.player] * 8 + a.children.iter().map(|c| walk(c, h)).sum::<usize>(),
-                    Node::Chance(c) => c.children.iter().map(|c| walk(c, h)).sum(),
+                    Node::Action(a) => a.actions.len() * h[a.player] * bpe + a.children.iter().map(|c| walk(c, h, bpe)).sum::<usize>(),
+                    Node::Chance(c) => c.children.iter().map(|c| walk(c, h, bpe)).sum(),
                     _ => 0,
                 }
             }
-            walk(n, [ranges[0].len(), ranges[1].len()])
+            walk(n, [ranges[0].len(), ranges[1].len()], bpe)
         };
         let need = per_node(&root) as f64 / 1e9;
         eprintln!("예상: 액션 노드 {}개, 메모리 약 {:.2}GB", b.action_nodes, need);
@@ -94,7 +103,7 @@ fn run() -> Result<(), String> {
     let mut expl = (f32::INFINITY, f32::INFINITY);
     while g.iterations < inp.max_iterations {
         g.run_iteration();
-        if g.iterations % 10 == 0 || g.iterations == inp.max_iterations {
+        if g.iterations % inp.check_every.max(1) == 0 || g.iterations == inp.max_iterations {
             expl = g.exploitability();
             eprintln!("{:>5}회 | 착취도 {:.3}% 팟 | {:.1}초", g.iterations, expl.1, t0.elapsed().as_secs_f32());
             if expl.1 <= inp.target_exploitability {

@@ -66,9 +66,45 @@ button:disabled{opacity:.5;cursor:default}
 .tips{margin:0;padding-left:18px;font-size:15px}
 .tips li{margin:4px 0}
 .result{margin-top:16px;border-radius:14px;padding:16px;border:2px solid var(--line)}
-.result.good{border-color:var(--good)}.result.mixed{border-color:var(--mixed)}.result.bad{border-color:var(--bad)}
+.result.best{border-color:#2f9e5b}.result.good{border-color:#7cb342}.result.inacc{border-color:#d9a400}.result.mistake{border-color:#e8743b}.result.blunder{border-color:#d64045}
 .verdict{font:400 28px/1.1 "Do Hyeon",sans-serif;margin-bottom:6px}
-.good .verdict{color:var(--good)}.mixed .verdict{color:var(--mixed)}.bad .verdict{color:var(--bad)}
+.best .verdict{color:var(--good)}.blunder .verdict{color:var(--bad)}
+a.btn{display:inline-flex;align-items:center;font:600 16px "Noto Sans KR",sans-serif;min-height:46px;padding:0 18px;border-radius:12px;border:2px solid var(--line);background:var(--panel);color:var(--ink);text-decoration:none}
+a.btn.act{background:var(--accent);border-color:var(--accent);color:#fff}
+button.small{min-height:36px;padding:0 12px;font-size:14px;border-radius:9px}
+.drill{display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center;margin-bottom:12px;font-size:14px;color:var(--muted)}
+.drill:empty{display:none}
+.drill label{display:flex;gap:6px;align-items:center}
+.drill select{font:15px "Noto Sans KR",sans-serif;min-height:40px;border-radius:9px;border:2px solid var(--line);background:var(--panel);color:var(--ink);padding:0 8px;max-width:15em}
+.chip-note{background:var(--gold);color:#3b2414;border-radius:999px;padding:3px 12px;font-weight:600}
+table.evt{width:100%;border-collapse:collapse;font-size:14px}
+.evt th{text-align:left;color:var(--muted);font-weight:600;padding:4px 6px;border-bottom:1px solid var(--line)}
+.evt td{padding:6px;border-bottom:1px solid var(--line);vertical-align:middle}
+.evt td i{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:6px}
+.evt td .track{display:inline-block;width:60px;height:10px;background:var(--line);border-radius:5px;overflow:hidden;margin-right:6px;vertical-align:middle}
+.evt td .fill{height:100%}
+.evt td small{color:var(--muted);margin-left:3px}
+.evt tr.me td{background:light-dark(#fff3c4,#3a3413);font-weight:600}
+#analyze{display:grid;gap:16px;padding-top:12px}
+.kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
+@media(max-width:700px){.kpis{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.kpi{background:var(--felt);color:#fff;border-radius:14px;padding:14px 16px;display:flex;flex-direction:column}
+.kpi b{font:400 40px/1 "Do Hyeon",sans-serif}
+.kpi span{font-size:13px;opacity:.85;margin-top:4px}
+.freq{padding:10px 0;border-top:1px solid var(--line)}
+.fhead{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:6px}
+.fhead b{flex:1 1 14em}
+.fr{display:grid;grid-template-columns:3em minmax(0,1fr);gap:8px;align-items:center;margin:4px 0;font-size:14px}
+.mistakes{display:grid;gap:8px}
+.mk{display:grid;grid-template-columns:auto auto minmax(0,1fr) auto;gap:10px;align-items:center;padding:8px 0;border-top:1px solid var(--line)}
+@media(max-width:600px){.mk{grid-template-columns:auto auto;}.mk .note{grid-column:1/-1}}
+.hcs{display:grid;gap:4px}
+.hcs button{display:grid;grid-template-columns:6.5em 3em minmax(0,1fr) 4em;gap:8px;align-items:center;min-height:38px;padding:0 10px;font-size:14px;text-align:left;border-width:1px}
+.hcs button[aria-pressed=true]{border-color:var(--gold);border-width:2px}
+.combo .evs{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:4px 12px;font-size:12px;color:var(--muted);margin:-2px 0 4px}
+.combo .evs .on{color:var(--ink);font-weight:600}
+.matrix button small{display:block;font-size:9px;font-weight:400;line-height:1}
+@media(max-width:600px){.matrix button small{display:none}}
 .toggle{display:flex;gap:8px;align-items:center;font-size:15px;margin-top:12px}
 .toggle input{width:22px;height:22px}
 .hgrid{display:grid;grid-template-columns:repeat(13,minmax(0,1fr));gap:2px;font-size:11px;margin-top:8px}
@@ -104,7 +140,7 @@ footer{border-top:1px solid var(--line);padding:18px 0 30px;font-size:13px;color
 <body>
 <header><div class="wrap top">
   <h1>포커 GTO 연습장</h1>
-  <nav><a href="#study" id="nav-study">스터디</a><a href="#preflop" id="nav-preflop">프리플랍 연습</a><a href="#flop" id="nav-flop">플랍 연습</a></nav>
+  <nav><a href="#study" id="nav-study">스터디</a><a href="#preflop" id="nav-preflop">프리플랍 연습</a><a href="#flop" id="nav-flop">플랍 연습</a><a href="#analyze" id="nav-analyze">분석</a></nav>
   <div class="score" id="score">아직 푼 문제 없음</div>
 </div></header>
 
@@ -112,13 +148,14 @@ footer{border-top:1px solid var(--line);padding:18px 0 30px;font-size:13px;color
   <section id="study" hidden>
     <div class="sbar" id="boards"></div>
     <div class="sline" id="lines"></div>
+    <div class="sline" id="views"></div>
     <div class="sgrid">
       <div><div class="matrix" id="matrix"></div><div class="legend" id="mlegend"></div></div>
       <aside class="panel" id="sinfo"></aside>
     </div>
   </section>
   <div class="grid" id="practice">
-    <div id="tablewrap"><div class="table" id="table"><div class="line">불러오는 중...</div></div></div>
+    <div id="tablewrap"><div class="drill" id="drill"></div><div class="table" id="table"><div class="line">불러오는 중...</div></div></div>
     <div id="actwrap">
       <div class="actions" id="actions"></div>
       <label class="toggle"><input type="checkbox" id="peek"> 고르기 전에 AI 추천도 보기</label>
@@ -126,10 +163,11 @@ footer{border-top:1px solid var(--line);padding:18px 0 30px;font-size:13px;color
     <div id="result"></div>
     <aside class="panel" id="info"><h2>고르기 전에 보기</h2><p class="note">문제를 불러오는 중이야.</p></aside>
   </div>
+  <section id="analyze" hidden></section>
 </main>
 
 <footer><div class="wrap">
-  프리플랍 차트는 6인 100BB 기본 초안(검증 전)이고, 플랍 정답은 직접 만든 솔버로 BTN vs BB 싱글 레이즈드 팟을 푼 결과야(오차 팟의 1.6~4.4%).
+  프리플랍 차트는 6인 100BB 기본 초안(검증 전)이고, 플랍 정답과 EV는 직접 만든 솔버로 BTN vs BB 싱글 레이즈드 팟을 보드 16개에서 푼 결과야 (보드마다 오차가 표시돼).
   승률은 상대 레인지에서 무작위로 수천 번 뽑아 계산한 추정치야.
 </div></footer>
 

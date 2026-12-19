@@ -18,7 +18,7 @@ fn river_polarized_vs_bluffcatcher() {
     let oop = parse_range("QJ", bm).unwrap(); // 원페어 (블러프캐처)
     let ip = parse_range("KK,65s", bm).unwrap(); // 셋 3콤보 + 에어 4콤보
     // 스택 = 팟 → 팟 베팅이 곧 올인
-    let cfg = TreeConfig { pot: 100.0, stack: 100.0, sizes: sizes(&[1.0]), max_raises: 1, allin_threshold: 1.0 };
+    let cfg = TreeConfig { pot: 100.0, stack: 100.0, sizes: sizes(&[1.0]), max_raises: 1, allin_threshold: 1.0, compress: false };
     let mut g = Game::new(board, [oop, ip], cfg).unwrap();
     for _ in 0..2000 {
         g.run_iteration();
@@ -32,7 +32,7 @@ fn river_polarized_vs_bluffcatcher() {
     let ip_node = g.action_node(&[check]).unwrap();
     let bet = ip_node.actions.iter().position(|a| matches!(a, Action::AllIn(_))).unwrap();
     let n = g.hands[1].len();
-    let avg = average_strategy(&ip_node.strat_sum, ip_node.actions.len(), n);
+    let avg = average_strategy(&ip_node.strat_sum.get(), ip_node.actions.len(), n);
     let (mut value_bet, mut value_n, mut bluff_bet, mut bluff_n) = (0.0, 0.0, 0.0, 0.0);
     for h in 0..n {
         let is_set = g.hands[1][h].0 / 4 == 11; // K
@@ -48,7 +48,7 @@ fn river_polarized_vs_bluffcatcher() {
     let facing = g.action_node(&[check, bet]).unwrap();
     let call = facing.actions.iter().position(|a| *a == Action::Call).unwrap();
     let m = g.hands[0].len();
-    let avg = average_strategy(&facing.strat_sum, facing.actions.len(), m);
+    let avg = average_strategy(&facing.strat_sum.get(), facing.actions.len(), m);
     let call_freq: f32 = (0..m).map(|h| avg[call * m + h]).sum::<f32>() / m as f32;
     println!("OOP 콜 {:.3}", call_freq);
     assert!((call_freq - 0.5).abs() < 0.05);
@@ -62,7 +62,7 @@ fn turn_converges() {
     let r = "AA,KK,99,55,AK,KQ,QJ,JT,T9,87s,65s";
     let oop = parse_range(r, bm).unwrap();
     let ip = parse_range(r, bm).unwrap();
-    let cfg = TreeConfig { pot: 20.0, stack: 90.0, sizes: sizes(&[0.5, 1.0]), max_raises: 2, allin_threshold: 0.67 };
+    let cfg = TreeConfig { pot: 20.0, stack: 90.0, sizes: sizes(&[0.5, 1.0]), max_raises: 2, allin_threshold: 0.67, compress: false };
     let mut g = Game::new(board, [oop, ip], cfg).unwrap();
     let mut first = None;
     for _ in 0..200 {

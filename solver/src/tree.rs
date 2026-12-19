@@ -27,6 +27,9 @@ pub struct TreeConfig {
     /// 남은 스택의 이 비율 이상 베팅이면 올인으로 합친다
     #[serde(default = "default_allin_threshold")]
     pub allin_threshold: f32,
+    /// true면 후회값/전략 합을 16비트로 저장 (메모리 절반)
+    #[serde(default)]
+    pub compress: bool,
 }
 
 fn default_max_raises() -> u32 {
@@ -67,8 +70,79 @@ pub struct ActionNode {
     pub actions: Vec<Action>,
     pub children: Vec<Node>,
     /// [action * n_hands + hand]
-    pub regrets: Vec<f32>,
-    pub strat_sum: Vec<f32>,
+    pub regrets: Store,
+    pub strat_sum: Store,
+}
+
+/// 후회값/전략 합 저장소. 압축 모드면 노드마다 배율 하나 + 16비트 정수로 저장한다.
+pub enum Store {
+    F32(Vec<f32>),
+    /// 부호 있는 값 (후회값): v = q * scale
+    I16 { q: Vec<i16>, scale: f32 },
+    /// 0 이상 값 (전략 합): v = q * scale
+    U16 { q: Vec<u16>, scale: f32 },
+}
+
+impl Store {
+    pub fn new(n: usize, compress: bool, signed: bool) -> Self {
+        match (compress, signed) {
+            (false, _) => Store::F32(vec![0.0; n]),
+            (true, true) => Store::I16 { q: vec![0; n], scale: 0.0 },
+            (true, false) => Store::U16 { q: vec![0; n], scale: 0.0 },
+        }
+    }
+    pub fn len(&self) -> usize {
+        match self {
+            Store::F32(v) => v.len(),
+            Store::I16 { q, .. } => q.len(),
+            Store::U16 { q, .. } => q.len(),
+        }
+    }
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+    pub fn bytes(&self) -> usize {
+        match self {
+            Store::F32(v) => v.len() * 4,
+            Store::I16 { q, .. } => q.len() * 2,
+            Store::U16 { q, .. } => q.len() * 2,
+        }
+    }
+    /// f32 값으로 풀어서 out에 쓴다
+    pub fn load_into(&self, out: &mut Vec<f32>) {
+        out.clear();
+        match self {
+            Store::F32(v) => out.extend_from_slice(v),
+            Store::I16 { q, scale } => out.extend(q.iter().map(|&x| x as f32 * scale)),
+            Store::U16 { q, scale } => out.extend(q.iter().map(|&x| x as f32 * scale)),
+        }
+    }
+    pub fn get(&self) -> Vec<f32> {
+        let mut v = Vec::with_capacity(self.len());
+        self.load_into(&mut v);
+        v
+    }
+    pub fn set(&mut self, v: &[f32]) {
+        match self {
+            Store::F32(d) => d.copy_from_slice(v),
+            Store::I16 { q, scale } => {
+                let m = v.iter().fold(0f32, |m, &x| m.max(x.abs()));
+                *scale = m / i16::MAX as f32;
+                let inv = if m > 0.0 { i16::MAX as f32 / m } else { 0.0 };
+                for (d, &x) in q.iter_mut().zip(v) {
+                    *d = (x * inv).round_ties_even() as i16;
+                }
+            }
+            Store::U16 { q, scale } => {
+                let m = v.iter().fold(0f32, |m, &x| m.max(x));
+                *scale = m / u16::MAX as f32;
+                let inv = if m > 0.0 { u16::MAX as f32 / m } else { 0.0 };
+                for (d, &x) in q.iter_mut().zip(v) {
+                    *d = (x.max(0.0) * inv).round_ties_even() as u16;
+                }
+            }
+        }
+    }
 }
 
 pub struct ChanceNode {
@@ -188,8 +262,8 @@ impl<'a> Builder<'a> {
             pot: st.committed[0] + st.committed[1],
             actions,
             children,
-            regrets: vec![0.0; n],
-            strat_sum: vec![0.0; n],
+            regrets: Store::new(n, self.cfg.compress, true),
+            strat_sum: Store::new(n, self.cfg.compress, false),
         })
     }
 

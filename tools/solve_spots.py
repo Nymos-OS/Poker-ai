@@ -23,6 +23,16 @@ FLOPS = {
     "8s8d4c": "페어 보드",
     "Qh6h2h": "모노톤 보드",
     "5c4d2s": "낮고 연결된 보드",
+    "Jd8c3s": "J 하이 중간 보드",
+    "9s8c6d": "중간 카드 연결 보드",
+    "KdQs4h": "브로드웨이 두 장 보드",
+    "Ac7c4d": "A 하이 투톤 보드",
+    "KsKd6c": "높은 페어 보드",
+    "9h5c2s": "낮고 건조한 보드",
+    "AdQh6c": "A Q 하이 보드",
+    "7c6c3d": "낮고 연결된 투톤 보드",
+    "QsJc9d": "높고 연결된 보드",
+    "3s3c9d": "낮은 페어 보드",
 }
 
 SPOT = {
@@ -47,6 +57,7 @@ def main():
     ap.add_argument("--iters", type=int, default=200)
     ap.add_argument("--target", type=float, default=1.0, help="착취도 목표 (팟 대비 %%)")
     ap.add_argument("--only", nargs="*", help="이 플랍만")
+    ap.add_argument("--force", action="store_true", help="이미 푼 것도 다시 풀기")
     args = ap.parse_args()
     out_dir = ROOT / "spots/solutions"
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -55,10 +66,11 @@ def main():
         if args.only and flop not in args.only:
             continue
         out = out_dir / f"btn_bb_srp_{flop}.json.gz"
-        if out.exists():
+        if out.exists() and not args.force:
             print(f"{flop}: 이미 있음, 건너뜀")
             continue
-        cfg = dict(SPOT, board=flop, max_iterations=args.iters, target_exploitability=args.target, dump_depth=2)
+        cfg = dict(SPOT, board=flop, max_iterations=args.iters, target_exploitability=args.target, dump_depth=2,
+                   compress=True, check_every=20)
         cfg = {k: v for k, v in cfg.items() if k not in ("name", "oop", "ip")}
         with tempfile.TemporaryDirectory() as td:
             cp, rp = Path(td) / "c.json", Path(td) / "r.json"

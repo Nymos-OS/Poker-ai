@@ -6,60 +6,66 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 
 
-def strip(node):
-    return {k: node[k] for k in ("path", "player", "pot", "actions", "summary")}
+MIN_REACH = 0.03  # 레인지의 3% 미만만 도착하는 노드는 연습/스터디에서 뺀다
 
 
-def weighted(hands, pick=None):
-    """[[hand, weight]], pick = 액션 인덱스면 그 액션 확률로 가중"""
-    out = []
-    for h in hands:
-        w = h["weight"] * (h["strategy"][pick] if pick is not None else 1.0)
-        if w > 1e-4:
-            out.append([h["hand"], round(w, 4)])
-    return out
+def walk(node, reach, out):
+    """reach = [OOP {핸드: 비중}, IP {핸드: 비중}]. 노드마다 (노드, 그때의 reach) 모으기"""
+    out.append((node, reach))
+    p = 0 if node["player"] == "OOP" else 1
+    for ai, child in enumerate(node["children"]):
+        nr = [reach[0], reach[1]]
+        nr[p] = {h["hand"]: h["weight"] * h["strategy"][ai] for h in node["hands"]}
+        walk(child, nr, out)
+
+
+def export_node(node, reach, init):
+    p = 0 if node["player"] == "OOP" else 1
+    n = {k: node[k] for k in ("path", "player", "pot", "actions")}
+    n["summary"] = [round(x, 4) for x in node["summary"]]
+    n["hands"] = [[h["hand"], round(h["weight"], 4), h["strategy"], h.get("ev", [])] for h in node["hands"]]
+    n["opp"] = [[k, round(v, 4)] for k, v in reach[1 - p].items() if v > 1e-4]
+    n["reach"] = round(sum(reach[0].values()) / init[0] * sum(reach[1].values()) / init[1], 4)
+    return n
 
 
 def main():
+    import sys
+    src = Path(sys.argv[1]) if len(sys.argv) > 1 else ROOT / "spots/solutions"
+    dst = Path(sys.argv[2]) if len(sys.argv) > 2 else ROOT / "web/data"
     spots = []
-    for p in sorted((ROOT / "spots/solutions").glob("*.json.gz")):
+    for p in sorted(src.glob("*.json.gz")):
         with gzip.open(p, "rt", encoding="utf-8") as f:
             d = json.load(f)
         root = d["tree"]
-        check = next(c for c in root["children"] if c["path"] == ["체크"])
-        ci = root["actions"].index("체크")
+        # 처음 레인지: 루트(OOP) 핸드 비중, IP는 체크 노드 핸드 비중
+        init = [{h["hand"]: h["weight"] for h in root["hands"]},
+                {h["hand"]: h["weight"] for h in root["children"][0]["hands"]}]
+        tot = [sum(init[0].values()), sum(init[1].values())]
+        found = []
+        walk(root, init, found)
         nodes = []
-        # BB 첫 액션: 상대(BTN)는 처음 레인지 그대로 → 체크 노드의 IP 핸드 비중
-        n = strip(root)
-        n["hands"] = [[h["hand"], h["weight"], h["strategy"]] for h in root["hands"]]
-        n["opp"] = weighted(check["hands"])
-        nodes.append(n)
-        # BB 체크 후 BTN
-        n = strip(check)
-        n["hands"] = [[h["hand"], h["weight"], h["strategy"]] for h in check["hands"]]
-        n["opp"] = weighted(root["hands"], ci)
-        nodes.append(n)
-        # BB 체크 → BTN 베팅 후 BB
-        for bi, g in enumerate(check["children"]):
-            if g["path"][-1].startswith("베팅"):
-                n = strip(g)
-                n["hands"] = [[h["hand"], h["weight"], h["strategy"]] for h in g["hands"]]
-                n["opp"] = weighted(check["hands"], check["actions"].index(g["path"][-1]))
-                nodes.append(n)
+        for node, reach in found:
+            # 이 노드에 올 확률 (두 사람 레인지가 남은 비율의 곱)
+            share = sum(reach[0].values()) / tot[0] * sum(reach[1].values()) / tot[1]
+            if share < MIN_REACH:
+                continue
+            nodes.append(export_node(node, reach, tot))
         spots.append({
             "board": d["board"].replace(" ", ""),
             "desc": d["description"],
             "name": d["spot"]["name"],
             "oop": d["spot"]["oop"],
             "ip": d["spot"]["ip"],
+            "pot": d["spot"]["pot"],
             "expl": round(d["exploitability_pct_pot"], 2),
             "nodes": nodes,
         })
-    (ROOT / "web/data/spots.json").write_text(json.dumps(spots, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+    (dst / "spots.json").write_text(json.dumps(spots, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
     chart = json.loads((ROOT / "poker_ai/data/preflop_6max.json").read_text(encoding="utf-8"))
     eq = json.loads((ROOT / "poker_ai/data/preflop_equity.json").read_text(encoding="utf-8"))
-    (ROOT / "web/data/preflop.json").write_text(json.dumps({"chart": chart, "equity": eq}, ensure_ascii=False), encoding="utf-8")
-    print("spots", len(spots), (ROOT / "web/data/spots.json").stat().st_size // 1024, "KB")
+    (dst / "preflop.json").write_text(json.dumps({"chart": chart, "equity": eq}, ensure_ascii=False), encoding="utf-8")
+    print("spots", len(spots), (dst / "spots.json").stat().st_size // 1024, "KB")
 
 
 if __name__ == "__main__":

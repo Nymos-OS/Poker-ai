@@ -116,7 +116,7 @@ impl Game {
     pub fn memory_bytes(&self) -> usize {
         fn walk(n: &Node) -> usize {
             match n {
-                Node::Action(a) => (a.regrets.len() + a.strat_sum.len()) * 4 + a.children.iter().map(walk).sum::<usize>(),
+                Node::Action(a) => a.regrets.bytes() + a.strat_sum.bytes() + a.children.iter().map(walk).sum::<usize>(),
                 Node::Chance(c) => c.children.iter().map(walk).sum(),
                 _ => 0,
             }
@@ -364,7 +364,8 @@ impl Ctx {
             Node::Action(a) => {
                 let n_a = a.actions.len();
                 let n_h = self.g().hands[a.player].len();
-                let strat = regret_match(&a.regrets, n_a, n_h);
+                let mut regrets = a.regrets.get();
+                let strat = regret_match(&regrets, n_a, n_h);
                 if a.player == p {
                     let mut vals = Vec::with_capacity(n_a);
                     for (ai, child) in a.children.iter_mut().enumerate() {
@@ -377,15 +378,18 @@ impl Ctx {
                             node_v[h] += strat[ai * n_h + h] * vals[ai][h];
                         }
                     }
+                    let mut ss = a.strat_sum.get();
                     for ai in 0..n_a {
                         for h in 0..n_h {
                             let i = ai * n_h + h;
-                            let r = a.regrets[i];
+                            let r = regrets[i];
                             let r = r * if r > 0.0 { d.pos } else { d.neg };
-                            a.regrets[i] = r + vals[ai][h] - node_v[h];
-                            a.strat_sum[i] = a.strat_sum[i] * d.strat + trav_reach[h] * strat[i];
+                            regrets[i] = r + vals[ai][h] - node_v[h];
+                            ss[i] = ss[i] * d.strat + trav_reach[h] * strat[i];
                         }
                     }
+                    a.regrets.set(&regrets);
+                    a.strat_sum.set(&ss);
                     node_v
                 } else {
                     let n_p = self.g().hands[p].len();
@@ -428,7 +432,7 @@ impl Ctx {
                     }
                     best
                 } else {
-                    let avg = average_strategy(&a.strat_sum, n_a, n_h);
+                    let avg = average_strategy(&a.strat_sum.get(), n_a, n_h);
                     let n_p = self.g().hands[p].len();
                     let mut out = vec![0f32; n_p];
                     for (ai, child) in a.children.iter().enumerate() {
@@ -454,7 +458,7 @@ impl Ctx {
             Node::Action(a) => {
                 let n_a = a.actions.len();
                 let n_h = self.g().hands[a.player].len();
-                let avg = average_strategy(&a.strat_sum, n_a, n_h);
+                let avg = average_strategy(&a.strat_sum.get(), n_a, n_h);
                 let n_p = self.g().hands[p].len();
                 let mut out = vec![0f32; n_p];
                 for (ai, child) in a.children.iter().enumerate() {
@@ -499,6 +503,10 @@ pub struct HandStrategy {
     pub weight: f32,
     /// 액션별 확률 (actions 순서)
     pub strategy: Vec<f64>,
+    /// 액션별 기대값 (칩). 이 스팟 시작 팟 기준: 지금 폴드 = 0, 팟을 그대로 가져가면 = 팟
+    pub ev: Vec<f64>,
+    /// 이 핸드의 GTO 기대값 = 전략 비율로 가중한 액션 EV
+    pub ev_total: f64,
 }
 
 #[derive(Serialize)]
@@ -526,18 +534,43 @@ impl Game {
         let p = a.player;
         let n_a = a.actions.len();
         let n_h = self.hands[p].len();
-        let avg = average_strategy(&a.strat_sum, n_a, n_h);
+        let avg = average_strategy(&a.strat_sum.get(), n_a, n_h);
         let labels: Vec<String> = a.actions.iter().map(|x| x.label(a.pot)).collect();
         let total: f32 = reach[p].iter().sum();
         let summary = (0..n_a)
             .map(|ai| if total > 0.0 { (0..n_h).map(|h| reach[p][h] * avg[ai * n_h + h]).sum::<f32>() / total } else { 0.0 })
             .collect();
+        // 액션별 기대값: 그 액션을 고른 뒤 양쪽이 평균 전략대로 갔을 때
+        let q = 1 - p;
+        let ctx = Ctx { g: self as *const Game };
+        let (tot_q, card_q) = card_sums(&self.hands[q], &reach[q]);
+        let opp_w: Vec<f64> = (0..n_h)
+            .map(|h| {
+                let (a, b) = self.hands[p][h];
+                let mut w = tot_q - card_q[a as usize] - card_q[b as usize];
+                if let Some(o) = self.same[p][h] {
+                    w += reach[q][o] as f64;
+                }
+                w
+            })
+            .collect();
+        let offset = self.cfg.pot as f64 / 2.0;
+        let evs: Vec<Vec<f32>> = a.children.iter().map(|c| ctx.evaluate_avg(c, p, &reach[p], &reach[q])).collect();
+        let r2 = |x: f64| (x * 100.0).round() / 100.0;
         let hands = (0..n_h)
             .filter(|&h| reach[p][h] > 0.0)
-            .map(|h| HandStrategy {
-                hand: crate::cards::hand_str(self.hands[p][h].0, self.hands[p][h].1),
-                weight: reach[p][h],
-                strategy: (0..n_a).map(|ai| (avg[ai * n_h + h] as f64 * 1000.0).round() / 1000.0).collect(),
+            .map(|h| {
+                let ev: Vec<f64> = (0..n_a)
+                    .map(|ai| if opp_w[h] > 1e-9 { evs[ai][h] as f64 / opp_w[h] + offset } else { 0.0 })
+                    .collect();
+                let ev_total = (0..n_a).map(|ai| avg[ai * n_h + h] as f64 * ev[ai]).sum();
+                HandStrategy {
+                    hand: crate::cards::hand_str(self.hands[p][h].0, self.hands[p][h].1),
+                    weight: reach[p][h],
+                    strategy: (0..n_a).map(|ai| (avg[ai * n_h + h] as f64 * 1000.0).round() / 1000.0).collect(),
+                    ev: ev.iter().map(|&x| r2(x)).collect(),
+                    ev_total: r2(ev_total),
+                }
             })
             .collect();
         let mut children = Vec::new();
