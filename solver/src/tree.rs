@@ -130,7 +130,7 @@ impl Store {
                 *scale = m / i16::MAX as f32;
                 let inv = if m > 0.0 { i16::MAX as f32 / m } else { 0.0 };
                 for (d, &x) in q.iter_mut().zip(v) {
-                    *d = (x * inv).round_ties_even() as i16;
+                    *d = { let y = x * inv; (y + 0.5f32.copysign(y)) as i16 };
                 }
             }
             Store::U16 { q, scale } => {
@@ -138,7 +138,7 @@ impl Store {
                 *scale = m / u16::MAX as f32;
                 let inv = if m > 0.0 { u16::MAX as f32 / m } else { 0.0 };
                 for (d, &x) in q.iter_mut().zip(v) {
-                    *d = (x.max(0.0) * inv).round_ties_even() as u16;
+                    *d = (x.max(0.0) * inv + 0.5) as u16;
                 }
             }
         }
@@ -146,8 +146,11 @@ impl Store {
 }
 
 pub struct ChanceNode {
+    /// 실제로 계산하는 카드 (자식 하나당 한 장)
     pub cards: Vec<Card>,
     pub children: Vec<Node>,
+    /// 무늬만 바꾸면 같은 카드: (대표 자식 인덱스, 카드, 바꾸는 무늬 쌍 a*4+b)
+    pub iso: Vec<(u16, Card, u8)>,
     /// 모든 카드를 나눠 줄 확률의 분모 (남은 덱 - 양쪽 핸드 4장)
     pub denom: f32,
 }
@@ -172,6 +175,8 @@ struct St {
 
 pub struct Builder<'a> {
     cfg: &'a TreeConfig,
+    /// swaps[a][b]: 무늬 a,b를 바꿔도 두 레인지가 그대로인지
+    swaps: [[bool; 4]; 4],
     total: f32,
     n_hands: [usize; 2],
     pub action_nodes: usize,
@@ -181,7 +186,13 @@ const EPS: f32 = 1e-4;
 
 impl<'a> Builder<'a> {
     pub fn new(cfg: &'a TreeConfig, n_hands: [usize; 2]) -> Self {
-        Self { cfg, total: cfg.pot / 2.0 + cfg.stack, n_hands, action_nodes: 0 }
+        Self { cfg, swaps: [[false; 4]; 4], total: cfg.pot / 2.0 + cfg.stack, n_hands, action_nodes: 0 }
+    }
+
+    /// 무늬 대칭 쓰기 (레인지가 그 무늬 쌍에 대칭일 때만 true로)
+    pub fn with_swaps(mut self, swaps: [[bool; 4]; 4]) -> Self {
+        self.swaps = swaps;
+        self
     }
 
     pub fn build(&mut self, board: &[Card]) -> Node {
@@ -310,7 +321,36 @@ impl<'a> Builder<'a> {
         s.acted = 0;
         s.raises = 0;
         s.last_raise = 0.0;
-        let children = cards
+        // 보드를 그대로 두는 무늬 쌍
+        let swap_card = |c: Card, a: u8, b: u8| -> Card {
+            let su = c % 4;
+            if su == a { c - a + b } else if su == b { c - b + a } else { c }
+        };
+        let mut ok = [[false; 4]; 4];
+        for a in 0..4u8 {
+            for b in a + 1..4u8 {
+                ok[a as usize][b as usize] = self.swaps[a as usize][b as usize]
+                    && crate::cards::mask_of(&s.board.iter().map(|&c| swap_card(c, a, b)).collect::<Vec<_>>()) == used;
+            }
+        }
+        let mut reps: Vec<Card> = Vec::new();
+        let mut iso: Vec<(u16, Card, u8)> = Vec::new();
+        let mut rep_of = std::collections::HashMap::new();
+        for &c in &cards {
+            let su = c % 4;
+            match (0..su).find(|&a| ok[a as usize][su as usize]) {
+                Some(a) => iso.push((0, c, a * 4 + su)),
+                None => {
+                    rep_of.insert(c, reps.len() as u16);
+                    reps.push(c);
+                }
+            }
+        }
+        for e in iso.iter_mut() {
+            let (a, b) = (e.2 / 4, e.2 % 4);
+            e.0 = rep_of[&swap_card(e.1, a, b)];
+        }
+        let children = reps
             .iter()
             .map(|&c| {
                 let mut ns = s.clone();
@@ -318,7 +358,7 @@ impl<'a> Builder<'a> {
                 if allin { self.next_street(ns) } else { self.node(ns) }
             })
             .collect();
-        Node::Chance(ChanceNode { cards, children, denom })
+        Node::Chance(ChanceNode { cards: reps, children, iso, denom })
     }
 }
 

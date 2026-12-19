@@ -66,7 +66,13 @@ fn run() -> Result<(), String> {
     };
     // 메모리 미리 추정: 핸드 수 0으로 트리 모양만 만들어 노드 수를 센다
     {
-        let mut b = gto_solver::tree::Builder::new(&cfg, [0, 0]);
+        let hands = [
+            ranges[0].iter().map(|&(a, b, _)| (a, b)).collect::<Vec<_>>(),
+            ranges[1].iter().map(|&(a, b, _)| (a, b)).collect::<Vec<_>>(),
+        ];
+        let weights = [ranges[0].iter().map(|x| x.2).collect::<Vec<_>>(), ranges[1].iter().map(|x| x.2).collect::<Vec<_>>()];
+        let (swaps, _) = gto_solver::solver::suit_symmetry(&hands, &weights);
+        let mut b = gto_solver::tree::Builder::new(&cfg, [0, 0]).with_swaps(swaps);
         let root = b.build(&board);
         let bpe = if cfg.compress { 4 } else { 8 };
         let per_node = |n: &gto_solver::tree::Node| -> usize {

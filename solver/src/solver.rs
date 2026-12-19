@@ -11,8 +11,16 @@ use std::collections::{HashMap, HashSet};
 
 /// 한 리버 보드에서 각 플레이어 핸드를 강도순으로 정렬한 표
 struct ShowdownTable {
-    /// (강도, 핸드 인덱스), 오름차순. 보드와 겹치는 핸드는 빠짐.
-    sorted: [Vec<(u32, u32)>; 2],
+    /// 강도 오름차순. 보드와 겹치는 핸드는 빠짐.
+    sorted: [Vec<Entry>; 2],
+}
+
+#[derive(Clone, Copy)]
+struct Entry {
+    strength: u32,
+    idx: u16,
+    c1: u8,
+    c2: u8,
 }
 
 pub struct Game {
@@ -24,6 +32,8 @@ pub struct Game {
     /// 상대 레인지에서 같은 콤보의 인덱스
     same: [Vec<Option<usize>>; 2],
     showdown: HashMap<u64, ShowdownTable>,
+    /// perm[p][a*4+b][h] = 무늬 a,b를 바꾼 핸드의 인덱스 (대칭인 쌍만)
+    perm: [Vec<Vec<u32>>; 2],
     pub root: Node,
     pub action_nodes: usize,
     pub iterations: u32,
@@ -32,7 +42,7 @@ pub struct Game {
 // DCFR 기본 파라미터 (Brown & Sandholm 2019)
 const ALPHA: f64 = 1.5;
 const BETA: f64 = 0.0;
-const GAMMA: f64 = 2.0;
+const GAMMA: f64 = 3.0;
 
 struct Discount {
     pos: f32,
@@ -42,13 +52,14 @@ struct Discount {
 
 impl Discount {
     fn at(t: u32) -> Self {
+        let (alpha, beta, gamma) = (ALPHA, BETA, GAMMA);
         let t = t as f64;
-        let pa = t.powf(ALPHA);
-        let nb = t.powf(BETA);
+        let pa = t.powf(alpha);
+        let nb = t.powf(beta);
         Self {
             pos: (pa / (pa + 1.0)) as f32,
             neg: (nb / (nb + 1.0)) as f32,
-            strat: (t / (t + 1.0)).powf(GAMMA) as f32,
+            strat: (t / (t + 1.0)).powf(gamma) as f32,
         }
     }
 }
@@ -80,7 +91,8 @@ impl Game {
         };
         let same = [same_of(0), same_of(1)];
 
-        let mut b = Builder::new(&cfg, [hands[0].len(), hands[1].len()]);
+        let (swaps, perm) = suit_symmetry(&hands, &init_reach);
+        let mut b = Builder::new(&cfg, [hands[0].len(), hands[1].len()]).with_swaps(swaps);
         let root = b.build(&board);
         let action_nodes = b.action_nodes;
 
@@ -90,7 +102,7 @@ impl Game {
             .into_par_iter()
             .map(|bm| {
                 let bcards: Vec<Card> = (0..52u8).filter(|c| bm & (1u64 << c) != 0).collect();
-                let mk = |p: usize| -> Vec<(u32, u32)> {
+                let mk = |p: usize| -> Vec<Entry> {
                     let mut v: Vec<(u32, u32)> = hands[p]
                         .iter()
                         .enumerate()
@@ -103,13 +115,18 @@ impl Game {
                         })
                         .collect();
                     v.sort_unstable();
-                    v
+                    v.into_iter()
+                        .map(|(st, i)| {
+                            let (c1, c2) = hands[p][i as usize];
+                            Entry { strength: st, idx: i as u16, c1, c2 }
+                        })
+                        .collect()
                 };
                 (bm, ShowdownTable { sorted: [mk(0), mk(1)] })
             })
             .collect();
 
-        Ok(Self { board, cfg, hands, init_reach, hand_mask, same, showdown, root, action_nodes, iterations: 0 })
+        Ok(Self { board, cfg, hands, init_reach, hand_mask, same, showdown, perm, root, action_nodes, iterations: 0 })
     }
 
     /// 대략적인 메모리 사용량 (바이트)
@@ -188,6 +205,49 @@ impl Game {
             })
             .sum()
     }
+}
+
+/// 두 레인지가 무늬 a,b를 바꿔도 같은지, 같으면 핸드 인덱스 대응표
+pub fn suit_symmetry(hands: &[Vec<(Card, Card)>; 2], reach: &[Vec<f32>; 2]) -> ([[bool; 4]; 4], [Vec<Vec<u32>>; 2]) {
+    let sw = |c: Card, a: u8, b: u8| -> Card {
+        let su = c % 4;
+        if su == a { c - a + b } else if su == b { c - b + a } else { c }
+    };
+    let key = |x: Card, y: Card| if x > y { (x, y) } else { (y, x) };
+    let mut swaps = [[false; 4]; 4];
+    let mut perm: [Vec<Vec<u32>>; 2] = [vec![Vec::new(); 16], vec![Vec::new(); 16]];
+    if std::env::var("SOLVER_NO_ISO").is_ok() {
+        return (swaps, perm);
+    }
+    for a in 0..4u8 {
+        for b in a + 1..4u8 {
+            let mut good = true;
+            let mut tables = [Vec::new(), Vec::new()];
+            for p in 0..2 {
+                let idx: HashMap<(Card, Card), usize> =
+                    hands[p].iter().enumerate().map(|(i, &(x, y))| (key(x, y), i)).collect();
+                for (i, &(x, y)) in hands[p].iter().enumerate() {
+                    match idx.get(&key(sw(x, a, b), sw(y, a, b))) {
+                        Some(&j) if (reach[p][j] - reach[p][i]).abs() <= 1e-6 => tables[p].push(j as u32),
+                        _ => {
+                            good = false;
+                            break;
+                        }
+                    }
+                }
+                if !good {
+                    break;
+                }
+            }
+            if good {
+                swaps[a as usize][b as usize] = true;
+                let [t0, t1] = tables;
+                perm[0][(a * 4 + b) as usize] = t0;
+                perm[1][(a * 4 + b) as usize] = t1;
+            }
+        }
+    }
+    (swaps, perm)
 }
 
 fn card_sums(hands: &[(Card, Card)], reach: &[f32]) -> (f64, [f64; 52]) {
@@ -278,35 +338,31 @@ impl Ctx {
                 let mut card = [0f64; 52];
                 let mut cum = 0f64;
                 let mut j = 0;
-                for &(s, h) in sp {
-                    while j < sq.len() && sq[j].0 < s {
-                        let o = sq[j].1 as usize;
-                        let r = opp_reach[o] as f64;
-                        let (a, b) = g.hands[q][o];
+                for e in sp {
+                    while j < sq.len() && sq[j].strength < e.strength {
+                        let o = sq[j];
+                        let r = opp_reach[o.idx as usize] as f64;
                         cum += r;
-                        card[a as usize] += r;
-                        card[b as usize] += r;
+                        card[o.c1 as usize] += r;
+                        card[o.c2 as usize] += r;
                         j += 1;
                     }
-                    let (a, b) = g.hands[p][h as usize];
-                    out[h as usize] = (win * (cum - card[a as usize] - card[b as usize])) as f32;
+                    out[e.idx as usize] = (win * (cum - card[e.c1 as usize] - card[e.c2 as usize])) as f32;
                 }
                 // 나보다 강한 상대 핸드 비중
                 let mut card = [0f64; 52];
                 let mut cum = 0f64;
                 let mut j = sq.len();
-                for &(s, h) in sp.iter().rev() {
-                    while j > 0 && sq[j - 1].0 > s {
-                        let o = sq[j - 1].1 as usize;
-                        let r = opp_reach[o] as f64;
-                        let (a, b) = g.hands[q][o];
+                for e in sp.iter().rev() {
+                    while j > 0 && sq[j - 1].strength > e.strength {
+                        let o = sq[j - 1];
+                        let r = opp_reach[o.idx as usize] as f64;
                         cum += r;
-                        card[a as usize] += r;
-                        card[b as usize] += r;
+                        card[o.c1 as usize] += r;
+                        card[o.c2 as usize] += r;
                         j -= 1;
                     }
-                    let (a, b) = g.hands[p][h as usize];
-                    out[h as usize] -= (lose * (cum - card[a as usize] - card[b as usize])) as f32;
+                    out[e.idx as usize] -= (lose * (cum - card[e.c1 as usize] - card[e.c2 as usize])) as f32;
                 }
             }
             _ => unreachable!(),
@@ -314,17 +370,17 @@ impl Ctx {
         out
     }
 
-    /// 찬스 노드: 카드마다 자식을 (병렬로) 계산해서 평균
-    fn chance<F>(&self, cards: &[Card], denom: f32, p: usize, reaches: (&[f32], &[f32]), f: F) -> Vec<f32>
+    /// 찬스 노드: 대표 카드마다 자식을 (병렬로) 계산하고, 무늬만 다른 카드는 핸드를 바꿔 끼워 더한다
+    fn chance<F>(&self, c: &crate::tree::ChanceNode, p: usize, reaches: (&[f32], &[f32]), f: F) -> Vec<f32>
     where
         F: Fn(usize, &[f32], &[f32]) -> Vec<f32> + Sync,
     {
         let g = self.g();
         let n = g.hands[p].len();
-        let parts: Vec<Vec<f32>> = (0..cards.len())
+        let parts: Vec<Vec<f32>> = (0..c.cards.len())
             .into_par_iter()
             .map(|i| {
-                let bit = 1u64 << cards[i];
+                let bit = 1u64 << c.cards[i];
                 let tr: Vec<f32> = reaches.0.iter().enumerate()
                     .map(|(h, &r)| if g.hand_mask[p][h] & bit != 0 { 0.0 } else { r }).collect();
                 let or: Vec<f32> = reaches.1.iter().enumerate()
@@ -335,7 +391,16 @@ impl Ctx {
                         v[h] = 0.0;
                     }
                 }
-                v
+                let mut acc = v.clone();
+                for &(k, _, pair) in &c.iso {
+                    if k as usize == i {
+                        let pm = &g.perm[p][pair as usize];
+                        for h in 0..n {
+                            acc[h] += v[pm[h] as usize];
+                        }
+                    }
+                }
+                acc
             })
             .collect();
         let mut out = vec![0f32; n];
@@ -344,7 +409,7 @@ impl Ctx {
                 out[h] += v[h];
             }
         }
-        let inv = 1.0 / denom;
+        let inv = 1.0 / c.denom;
         out.iter_mut().for_each(|x| *x *= inv);
         out
     }
@@ -355,7 +420,7 @@ impl Ctx {
             Node::Chance(c) => {
                 let children = ChildPtrs(c.children.as_mut_ptr());
                 let ctx = *self;
-                self.chance(&c.cards, c.denom, p, (trav_reach, opp_reach), move |i, tr, or| {
+                self.chance(c, p, (trav_reach, opp_reach), move |i, tr, or| {
                     // SAFETY: 카드마다 서로 다른 자식 노드
                     let child = unsafe { &mut *children.get(i) };
                     ctx.cfr(child, p, tr, or, d)
@@ -415,7 +480,7 @@ impl Ctx {
             Node::Fold { .. } | Node::Showdown { .. } => self.terminal(node, p, opp_reach),
             Node::Chance(c) => {
                 let dummy = vec![1.0f32; self.g().hands[p].len()];
-                self.chance(&c.cards, c.denom, p, (&dummy, opp_reach), |i, _, or| {
+                self.chance(c, p, (&dummy, opp_reach), |i, _, or| {
                     self.best_response(&c.children[i], p, or)
                 })
             }
@@ -452,7 +517,7 @@ impl Ctx {
     fn evaluate_avg(&self, node: &Node, p: usize, my_reach: &[f32], opp_reach: &[f32]) -> Vec<f32> {
         match node {
             Node::Fold { .. } | Node::Showdown { .. } => self.terminal(node, p, opp_reach),
-            Node::Chance(c) => self.chance(&c.cards, c.denom, p, (my_reach, opp_reach), |i, mr, or| {
+            Node::Chance(c) => self.chance(c, p, (my_reach, opp_reach), |i, mr, or| {
                 self.evaluate_avg(&c.children[i], p, mr, or)
             }),
             Node::Action(a) => {
