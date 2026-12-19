@@ -19,7 +19,17 @@ python play.py                         # AI와 대결 (--show-ai 를 붙이면 A
 충분히 강해지려면 수십만~수백만 회가 필요하다. 밤새 돌려두는 걸 추천:
 `python train.py -n 2000000 --eval-every 100000`
 
-## 6인 기준 연습 문제 (추천)
+## 웹사이트 (`web/`)
+
+브라우저에서 하는 연습장. 고르기 전에 상대 레인지 대비 승률, 지금 이기는/지는 비율, 상대 레인지 구성,
+다음 카드로 좋아질 확률, 액션별 기준(필요 승률, 블러프 성공에 필요한 폴드 비율)을 먼저 보여준다.
+
+```powershell
+python tools/export_web.py          # 스팟/차트 데이터를 web/data 로 내보내기 (스팟을 새로 풀었으면)
+cd web; python -m http.server 8000  # 그다음 브라우저에서 http://localhost:8000
+```
+
+## 6인 기준 연습 문제 (터미널)
 
 ```powershell
 python drill.py preflop     # 포지션별 오픈 / BB 디펜스 (레이즈, 콜, 3벳, 폴드)

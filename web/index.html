@@ -1,0 +1,110 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>포커 GTO 연습장</title>
+<meta name="claude:search" content="한국어로 된 홀덤 GTO 연습 사이트. 6인 테이블 프리플랍 포지션 문제와 솔버로 푼 플랍 문제를 풀며, 고르기 전에 상대 레인지 대비 승률과 경우별 확률을 보고 고른 뒤 솔버 정답과 비교한다. 초록 펠트 테이블 위에 카드가 놓인 모습의 포커 트레이너.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Do+Hyeon&family=Noto+Sans+KR:wght@400;600;800&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;
+--bg:light-dark(#f4efe4,#0c1a14);--ink:light-dark(#14231c,#ecf3ee);--muted:light-dark(#5a6a61,#9fb3a8);
+--felt:light-dark(#11603f,#0e4a31);--felt2:light-dark(#0b4a30,#09361f);--rail:light-dark(#3b2414,#24150b);
+--panel:light-dark(#fffdf7,#13251c);--line:light-dark(#ddd3bf,#244234);--accent:#e23b4a;--gold:#f2c14e;
+--good:#2f9e5b;--mixed:#d9a400;--bad:#d64045}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "Noto Sans KR",system-ui,sans-serif;overflow-x:clip}
+header{background:var(--rail);color:#f7ead5}
+.wrap{max-width:1240px;margin:0 auto;padding:0 16px}
+.top{display:flex;align-items:center;gap:16px;flex-wrap:wrap;padding-block:14px}
+h1{font:400 34px/1.05 "Do Hyeon",sans-serif;margin:0;flex:1}
+nav{display:flex;gap:6px}
+nav a{color:#f7ead5;text-decoration:none;padding:10px 16px;border-radius:999px;font-weight:600;min-height:44px;display:inline-flex;align-items:center}
+nav a[aria-current=page]{background:var(--accent);color:#fff}
+nav a:focus-visible,button:focus-visible{outline:3px solid var(--gold);outline-offset:2px}
+.score{font-size:14px;color:#e8d7bd}
+main{padding:20px 0 40px}
+.grid{display:grid;grid-template-columns:minmax(0,1.35fr) minmax(0,1fr);grid-template-areas:"t i" "a i" "r i";gap:0 20px;align-items:start}
+#tablewrap{grid-area:t}#actwrap{grid-area:a}#result{grid-area:r}#info{grid-area:i}
+@media(max-width:900px){.grid{grid-template-columns:minmax(0,1fr);grid-template-areas:"t" "i" "a" "r"}#info{margin-top:16px}}
+@media(max-width:600px){h1{font-size:28px;flex-basis:100%}.top{gap:8px}}
+.table{background:radial-gradient(ellipse at 50% 40%,var(--felt),var(--felt2));border:14px solid var(--rail);border-radius:200px/120px;color:#f2f7f3;padding:28px 24px 26px;text-align:center;min-height:340px;display:flex;flex-direction:column;justify-content:center;gap:14px}
+@media(max-width:600px){.table{border-radius:40px;border-width:10px;padding:20px 12px}}
+.spot{font-size:14px;color:#cfe3d7}
+.line{font-size:15px;color:#e5f1ea;min-height:24px}
+.cards{display:flex;justify-content:center;gap:8px;flex-wrap:wrap}
+.card{width:62px;height:88px;border-radius:9px;background:#fffef9;color:#1b1b1b;display:flex;flex-direction:column;align-items:center;justify-content:center;box-shadow:0 3px 0 rgba(0,0,0,.25);font:400 30px/1 "Do Hyeon",sans-serif}
+.card small{font-size:26px;line-height:1}
+.card.red{color:#d0213b}
+.card.big{width:72px;height:102px;font-size:36px}
+.pot{display:inline-block;background:rgba(0,0,0,.28);border-radius:999px;padding:4px 14px;font-weight:600;font-size:15px}
+.chip{display:inline-block;width:12px;height:12px;border-radius:50%;background:var(--gold);margin-right:6px;vertical-align:-1px;box-shadow:inset 0 0 0 2px #b8871b}
+.who{font-size:15px;color:#e5f1ea}
+.actions{display:flex;flex-wrap:wrap;gap:8px;justify-content:center;margin-top:16px}
+button{font:600 16px "Noto Sans KR",sans-serif;min-height:46px;padding:0 18px;border-radius:12px;border:2px solid var(--line);background:var(--panel);color:var(--ink);cursor:pointer}
+button.act{background:var(--accent);border-color:var(--accent);color:#fff}
+button.act.fold{background:#5d6b64;border-color:#5d6b64}
+button.act.call{background:#1f7a52;border-color:#1f7a52}
+button:disabled{opacity:.5;cursor:default}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:18px}
+.panel h2{font:400 24px/1.1 "Do Hyeon",sans-serif;margin:0 0 12px}
+.panel h3{font-size:15px;margin:16px 0 8px;color:var(--muted);font-weight:600}
+.big{font:400 52px/1 "Do Hyeon",sans-serif}
+.big small{font-size:18px;color:var(--muted);font-family:"Noto Sans KR",sans-serif;margin-left:6px}
+.bar{display:flex;height:26px;border-radius:8px;overflow:hidden;background:var(--line);font-size:13px;font-weight:600;color:#fff}
+.bar span{display:flex;align-items:center;justify-content:center;white-space:nowrap;overflow:hidden}
+.rows{display:grid;gap:6px}
+.row{display:grid;grid-template-columns:7.5em minmax(0,1fr) 3.2em;gap:8px;align-items:center;font-size:14px}
+.row .track{height:14px;background:var(--line);border-radius:7px;overflow:hidden}
+.row .fill{height:100%;background:var(--felt)}
+.row .fill.hi{background:var(--accent)}
+.row b{text-align:right;font-weight:600}
+.note{font-size:14px;color:var(--muted)}
+.tips{margin:0;padding-left:18px;font-size:15px}
+.tips li{margin:4px 0}
+.result{margin-top:16px;border-radius:14px;padding:16px;border:2px solid var(--line)}
+.result.good{border-color:var(--good)}.result.mixed{border-color:var(--mixed)}.result.bad{border-color:var(--bad)}
+.verdict{font:400 28px/1.1 "Do Hyeon",sans-serif;margin-bottom:6px}
+.good .verdict{color:var(--good)}.mixed .verdict{color:var(--mixed)}.bad .verdict{color:var(--bad)}
+.toggle{display:flex;gap:8px;align-items:center;font-size:15px;margin-top:12px}
+.toggle input{width:22px;height:22px}
+.hgrid{display:grid;grid-template-columns:repeat(13,minmax(0,1fr));gap:2px;font-size:11px;margin-top:8px}
+.hgrid div{aspect-ratio:1;display:flex;align-items:center;justify-content:center;border-radius:3px;background:var(--line);color:var(--muted);font-weight:600}
+.hgrid .in{background:var(--felt);color:#fff}
+.hgrid .in3{background:var(--accent);color:#fff}
+.hgrid .me{outline:3px solid var(--gold);outline-offset:-1px;color:#fff;background:#222}
+.legend{display:flex;gap:14px;font-size:13px;color:var(--muted);margin-top:6px;flex-wrap:wrap}
+.legend i{display:inline-block;width:12px;height:12px;border-radius:3px;margin-right:5px;vertical-align:-1px}
+footer{border-top:1px solid var(--line);padding:18px 0 30px;font-size:13px;color:var(--muted)}
+@media(prefers-reduced-motion:no-preference){.result{animation:up .25s ease-out}@keyframes up{from{opacity:0;transform:translateY(6px)}}}
+</style>
+</head>
+<body>
+<header><div class="wrap top">
+  <h1>포커 GTO 연습장</h1>
+  <nav><a href="#preflop" id="nav-preflop">프리플랍</a><a href="#flop" id="nav-flop">플랍</a></nav>
+  <div class="score" id="score">아직 푼 문제 없음</div>
+</div></header>
+
+<main class="wrap">
+  <div class="grid">
+    <div id="tablewrap"><div class="table" id="table"><div class="line">불러오는 중...</div></div></div>
+    <div id="actwrap">
+      <div class="actions" id="actions"></div>
+      <label class="toggle"><input type="checkbox" id="peek"> 고르기 전에 AI 추천도 보기</label>
+    </div>
+    <div id="result"></div>
+    <aside class="panel" id="info"><h2>고르기 전에 보기</h2><p class="note">문제를 불러오는 중이야.</p></aside>
+  </div>
+</main>
+
+<footer><div class="wrap">
+  프리플랍 차트는 6인 100BB 기본 초안(검증 전)이고, 플랍 정답은 직접 만든 솔버로 BTN vs BB 싱글 레이즈드 팟을 푼 결과야(오차 팟의 1.6~4.4%).
+  승률은 상대 레인지에서 무작위로 수천 번 뽑아 계산한 추정치야.
+</div></footer>
+
+<script src="app.js"></script>
+</body>
+</html>
