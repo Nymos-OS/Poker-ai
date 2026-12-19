@@ -13,7 +13,9 @@ def walk(node, reach, out):
     """reach = [OOP {핸드: 비중}, IP {핸드: 비중}]. 노드마다 (노드, 그때의 reach) 모으기"""
     out.append((node, reach))
     p = 0 if node["player"] == "OOP" else 1
-    for ai, child in enumerate(node["children"]):
+    for child in node["children"]:
+        # 덤프에는 액션 노드인 자식만 있어서 순서가 액션 순서와 다를 수 있다
+        ai = node["actions"].index(child["path"][-1])
         nr = [reach[0], reach[1]]
         nr[p] = {h["hand"]: h["weight"] * h["strategy"][ai] for h in node["hands"]}
         walk(child, nr, out)
