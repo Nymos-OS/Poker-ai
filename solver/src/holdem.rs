@@ -270,12 +270,69 @@ pub fn equity(hole: [Card; 2], board: &[Card], samples: usize, rng: &mut Rng) ->
     total / samples as f32
 }
 
-pub fn bucket(hole: [Card; 2], board: &[Card], samples: usize, rng: &mut Rng) -> String {
+/// 승률(남은 카드까지 다 깔았을 때)과 현재 강도(지금 보드 기준으로 상대 핸드를 이기는 비율)를 같이 추정
+pub fn equity_and_strength(hole: [Card; 2], board: &[Card], samples: usize, rng: &mut Rng) -> (f32, f32) {
+    let mut used = 0u64;
+    for &c in hole.iter().chain(board) {
+        used |= 1 << c;
+    }
+    let mut deck: Vec<Card> = (0..52u8).filter(|c| used & (1 << c) == 0).collect();
+    let need = 2 + (5 - board.len());
+    let n = board.len();
+    let (mut eq, mut hs) = (0f32, 0f32);
+    let mut a = [0u8; 7];
+    let mut b = [0u8; 7];
+    for _ in 0..samples {
+        for i in 0..need {
+            let j = i + rng.below(deck.len() - i);
+            deck.swap(i, j);
+        }
+        a[..n].copy_from_slice(board);
+        b[..n].copy_from_slice(board);
+        a[n] = hole[0];
+        a[n + 1] = hole[1];
+        b[n] = deck[0];
+        b[n + 1] = deck[1];
+        let (x, y) = (evaluate(&a[..n + 2]), evaluate(&b[..n + 2]));
+        hs += if x > y { 1.0 } else if x == y { 0.5 } else { 0.0 };
+        let mut k = n + 2;
+        for &c in &deck[2..need] {
+            a[k] = c;
+            b[k] = c;
+            k += 1;
+        }
+        let (x, y) = (evaluate(&a), evaluate(&b));
+        eq += if x > y { 1.0 } else if x == y { 0.5 } else { 0.0 };
+    }
+    (eq / samples as f32, hs / samples as f32)
+}
+
+pub const V2_EQUITY_BUCKETS: usize = 20;
+
+/// 추상화 버전별 버킷 이름.
+/// - v1: 승률 10구간
+/// - v2: 승률 20구간 + (플랍/턴) 드로우 성격 4단계
+///   n = 지금은 강하지만 따라잡히기 쉬움, 0 = 변화 적음, 1 = 약한 드로우, 2 = 강한 드로우
+pub fn bucket_v(version: u32, hole: [Card; 2], board: &[Card], samples: usize, rng: &mut Rng) -> String {
     if board.is_empty() {
         return preflop_class(hole);
     }
-    let eq = equity(hole, board, samples, rng);
-    ((eq * POSTFLOP_BUCKETS as f32) as usize).min(POSTFLOP_BUCKETS - 1).to_string()
+    if version <= 1 {
+        let eq = equity(hole, board, samples, rng);
+        return ((eq * POSTFLOP_BUCKETS as f32) as usize).min(POSTFLOP_BUCKETS - 1).to_string();
+    }
+    let (eq, hs) = equity_and_strength(hole, board, samples, rng);
+    let e = ((eq * V2_EQUITY_BUCKETS as f32) as usize).min(V2_EQUITY_BUCKETS - 1);
+    if board.len() == 5 {
+        return e.to_string();
+    }
+    let d = eq - hs;
+    let tag = if d < -0.05 { 'n' } else if d < 0.05 { '0' } else if d < 0.15 { '1' } else { '2' };
+    format!("{e}{tag}")
+}
+
+pub fn bucket(hole: [Card; 2], board: &[Card], samples: usize, rng: &mut Rng) -> String {
+    bucket_v(1, hole, board, samples, rng)
 }
 
 // ------------------------------------------------------------------ 학습
@@ -293,6 +350,8 @@ pub struct Trainer {
     pub iterations: AtomicU64,
     pub stack: i32,
     pub equity_samples: usize,
+    /// 상황 구분(추상화) 버전: 1 = 승률 10구간, 2 = 승률 20구간 × 드로우 4단계
+    pub abstraction: u32,
 }
 
 fn shard_of(key: &str) -> usize {
@@ -311,8 +370,14 @@ struct SaveFile {
     iterations: u64,
     stack: i32,
     equity_samples: usize,
+    #[serde(default = "v1")]
+    abstraction: u32,
     regret: HashMap<String, Vec<f32>>,
     strategy_sum: HashMap<String, Vec<f32>>,
+}
+
+fn v1() -> u32 {
+    1
 }
 
 struct Walker<'a> {
@@ -323,12 +388,13 @@ struct Walker<'a> {
 }
 
 impl Trainer {
-    pub fn new(stack: i32, equity_samples: usize) -> Self {
+    pub fn new(stack: i32, equity_samples: usize, abstraction: u32) -> Self {
         Self {
             shards: (0..SHARDS).map(|_| Mutex::new(HashMap::new())).collect(),
             iterations: AtomicU64::new(0),
             stack,
             equity_samples,
+            abstraction,
         }
     }
 
@@ -368,6 +434,7 @@ impl Trainer {
             iterations: self.iterations.load(Ordering::Relaxed),
             stack: self.stack,
             equity_samples: self.equity_samples,
+            abstraction: self.abstraction,
             regret,
             strategy_sum,
         };
@@ -389,7 +456,7 @@ impl Trainer {
         let mut s = String::new();
         flate2::read::GzDecoder::new(std::io::BufReader::new(f)).read_to_string(&mut s)?;
         let data: SaveFile = serde_json::from_str(&s)?;
-        let t = Trainer::new(data.stack, data.equity_samples);
+        let t = Trainer::new(data.stack, data.equity_samples, data.abstraction);
         t.iterations.store(data.iterations, Ordering::Relaxed);
         let mut ss = data.strategy_sum;
         for (k, r) in data.regret {
@@ -405,7 +472,7 @@ impl Walker<'_> {
     fn key(&mut self, s: &State) -> String {
         let (p, st) = (s.to_act, s.street);
         if self.cache[p][st].is_none() {
-            let b = bucket(s.hole[p], s.visible_board(), self.t.equity_samples, &mut self.rng);
+            let b = bucket_v(self.t.abstraction, s.hole[p], s.visible_board(), self.t.equity_samples, &mut self.rng);
             self.cache[p][st] = Some(b);
         }
         let mut k = self.cache[p][st].clone().unwrap();
@@ -504,6 +571,19 @@ mod tests {
             }
             assert_eq!(s.payoff(0) + s.payoff(1), 0.0);
         }
+    }
+
+    #[test]
+    fn equity_strength_matches_python() {
+        // Python poker_ai.abstraction.equity_and_strength 20000샘플: AhKh (0.726, 0.597), QsQd (0.959, 1.0)
+        let c = crate::cards::parse_cards("AhKhQsQdQh7h2c").unwrap();
+        let board = &c[4..];
+        let mut rng = Rng::new(7);
+        let (e, h) = equity_and_strength([c[0], c[1]], board, 20000, &mut rng);
+        assert!((e - 0.726).abs() < 0.015 && (h - 0.597).abs() < 0.015, "{e} {h}");
+        let (e, h) = equity_and_strength([c[2], c[3]], board, 20000, &mut rng);
+        assert!((e - 0.959).abs() < 0.01 && (h - 1.0).abs() < 0.001, "{e} {h}");
+        assert_eq!(bucket_v(2, [c[2], c[3]], &c[4..], 20000, &mut rng), "190");
     }
 
     #[test]

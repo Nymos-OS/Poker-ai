@@ -12,7 +12,7 @@ import pickle
 import random
 from pathlib import Path
 
-from .abstraction import EQUITY_SAMPLES, bucket
+from .abstraction import EQUITY_SAMPLES, bucket_v
 from .cards import new_deck
 from .game import DEFAULT_STACK, State, new_hand
 
@@ -45,8 +45,9 @@ class InfoSetTable:
 
 class Trainer:
     def __init__(self, stack: int = DEFAULT_STACK, equity_samples: int = EQUITY_SAMPLES,
-                 seed: int | None = None):
+                 seed: int | None = None, abstraction: int = 1):
         self.table = InfoSetTable()
+        self.abstraction = abstraction  # 1 = 승률 10구간, 2 = 승률 20구간 × 드로우 4단계
         self.iterations = 0
         self.stack = stack
         self.equity_samples = equity_samples
@@ -59,7 +60,7 @@ class Trainer:
         ck = (p, st)
         b = self._bucket_cache.get(ck)
         if b is None:
-            b = bucket(state.hole[p], state.visible_board(), self.equity_samples, self.rng)
+            b = bucket_v(self.abstraction, state.hole[p], state.visible_board(), self.equity_samples, self.rng)
             self._bucket_cache[ck] = b
         return f"{b}|{state.history_key()}"
 
@@ -107,6 +108,7 @@ class Trainer:
                 "iterations": self.iterations,
                 "stack": self.stack,
                 "equity_samples": self.equity_samples,
+                "abstraction": self.abstraction,
                 "regret": self.table.regret,
                 "strategy_sum": self.table.strategy_sum,
             }, f, protocol=pickle.HIGHEST_PROTOCOL)
@@ -122,7 +124,8 @@ class Trainer:
         else:
             with gzip.open(path, "rb") as f:
                 data = pickle.load(f)
-        t = cls(stack=data["stack"], equity_samples=data["equity_samples"], seed=seed)
+        t = cls(stack=data["stack"], equity_samples=data["equity_samples"], seed=seed,
+                abstraction=data.get("abstraction", 1))
         t.iterations = data["iterations"]
         t.table.regret = data["regret"]
         t.table.strategy_sum = data["strategy_sum"]

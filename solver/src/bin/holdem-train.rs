@@ -12,7 +12,7 @@ fn arg(args: &[String], names: &[&str]) -> Option<String> {
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     if args.iter().any(|a| a == "-h" || a == "--help") {
-        println!("사용법: holdem-train [-n 반복수] [-m 모델경로] [--threads N] [--save-every N] [--fresh]");
+        println!("사용법: holdem-train [-n 반복수] [-m 모델경로] [--threads N] [--save-every N] [--fresh] [--abstraction 1|2]");
         return;
     }
     let iters: u64 = arg(&args, &["-n", "--iterations"]).and_then(|v| v.parse().ok()).unwrap_or(1_000_000);
@@ -21,14 +21,18 @@ fn main() {
         .unwrap_or_else(|| std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4));
     let save_every: u64 = arg(&args, &["--save-every"]).and_then(|v| v.parse().ok()).unwrap_or(500_000);
     let fresh = args.iter().any(|a| a == "--fresh");
+    // 새 모델의 상황 구분 버전 (기본 1, 2는 더 많은 학습 필요). 기존 모델을 이어서 학습할 땐 파일에 적힌 버전을 따른다
+    let abstraction: u32 = arg(&args, &["--abstraction"]).and_then(|v| v.parse().ok()).unwrap_or(1);
+    let samples: usize = arg(&args, &["--equity-samples"]).and_then(|v| v.parse().ok())
+        .unwrap_or(if abstraction >= 2 { 100 } else { 60 });
 
     let trainer = if std::path::Path::new(&model).exists() && !fresh {
         let t = Trainer::load(&model).expect("모델 불러오기 실패");
         eprintln!("기존 모델 불러옴: {model} (누적 {}회, 상황 {}개)", t.iterations.load(Ordering::Relaxed), t.len());
         t
     } else {
-        eprintln!("새 모델로 학습 시작 ({threads}스레드)");
-        Trainer::new(gto_solver::holdem::DEFAULT_STACK, 60)
+        eprintln!("새 모델로 학습 시작 ({threads}스레드, 상황 구분 v{abstraction}, 승률 샘플 {samples})");
+        Trainer::new(gto_solver::holdem::DEFAULT_STACK, samples, abstraction)
     };
 
     let start = trainer.iterations.load(Ordering::Relaxed);

@@ -4,3 +4,4 @@ __pycache__/
 models/
 *.tmp
 solver/target/
+practice_logs/

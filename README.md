@@ -19,6 +19,19 @@ python play.py                         # AI와 대결 (--show-ai 를 붙이면 A
 충분히 강해지려면 수십만~수백만 회가 필요하다. 밤새 돌려두는 걸 추천:
 `python train.py -n 2000000 --eval-every 100000`
 
+## 연습 모드 (사람이 AI로 배우기)
+
+```powershell
+python practice.py           # AI와 두면서 내 선택마다 채점 + 해설
+python practice.py --hint    # 고르기 전에 AI 추천과 해설을 먼저 보기
+```
+
+- 내 차례마다 같은 자리에서 AI가 고를 확률과 비교해 **좋음 / 괜찮음 / 실수**와 점수(0~100)를 준다
+  - 좋음: AI가 35% 이상 고르거나 가장 자주 고르는 선택 · 괜찮음: AI도 10% 이상 섞는 선택 · 실수: AI가 거의 안 하는 선택
+- 해설: 시작 핸드 순위(169개 중), 현재 족보, 승률, 플러시/스트레이트 드로우 아웃츠, 팟 오즈, AI가 왜 그렇게 하는지
+- `q`로 끝내면 평균 점수, 스트리트별 점수, 실수한 판단 목록이 나오고 `practice_logs/`에 기록이 저장된다
+- 채점 기준은 학습된 AI라서, AI가 강할수록 채점도 정확해진다
+
 ## 빠른 학습 (Rust, 추천)
 
 Python 학습기보다 약 100배 빠르다 (4코어 기준 초당 1만 6천 회, Python은 140회).
@@ -43,6 +56,17 @@ python play.py --show-ai
 | Rust 200만 회 (2분) | +349 BB/100 | +573 BB/100 |
 
 두 모델끼리 6천 핸드 붙이면 Rust 200만 회 모델이 +293 BB/100으로 이긴다.
+
+### 상황 구분 v2 (실험)
+
+`--abstraction 2`로 학습하면 플랍 이후 상황을 승률 20구간 × 드로우 성격 4단계로 더 잘게 나눈다
+(상황 수 25만 → 73만). 500만 회씩 학습한 v1과 v2를 5만 핸드 붙였을 때 v2가 -4 BB/100으로 사실상 비겼다.
+상황이 3배 많아서 같은 횟수로는 덜 학습된 상태라, 2천만 회 이상 돌려야 차이가 날 것으로 본다.
+
+```powershell
+.\solver\target\release\holdem-train.exe -n 20000000 --abstraction 2 -m models\bot_v2.json.gz
+python versus.py models\bot_v2.json.gz models\bot.json.gz --hands 20000
+```
 
 ## 어떻게 학습하나
 
