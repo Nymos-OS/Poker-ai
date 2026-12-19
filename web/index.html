@@ -30,7 +30,7 @@ main{padding:20px 0 40px}
 .grid{display:grid;grid-template-columns:minmax(0,1.35fr) minmax(0,1fr);grid-template-areas:"t i" "a i" "r i";gap:0 20px;align-items:start}
 #tablewrap{grid-area:t}#actwrap{grid-area:a}#result{grid-area:r}#info{grid-area:i}
 @media(max-width:900px){.grid{grid-template-columns:minmax(0,1fr);grid-template-areas:"t" "i" "a" "r"}#info{margin-top:16px}}
-@media(max-width:600px){h1{font-size:28px;flex-basis:100%}.top{gap:8px}}
+@media(max-width:600px){h1{font-size:28px;flex-basis:100%}.top{gap:8px}nav{flex-basis:100%;overflow-x:auto;gap:2px}nav a{padding:8px 11px;font-size:14px;white-space:nowrap}.evt{font-size:13px}.evt th,.evt td{padding:5px 3px}}
 .table{background:radial-gradient(ellipse at 50% 40%,var(--felt),var(--felt2));border:14px solid var(--rail);border-radius:200px/120px;color:#f2f7f3;padding:28px 24px 26px;text-align:center;min-height:340px;display:flex;flex-direction:column;justify-content:center;gap:14px}
 @media(max-width:600px){.table{border-radius:40px;border-width:10px;padding:20px 12px}}
 .spot{font-size:14px;color:#cfe3d7}
