@@ -133,6 +133,17 @@ table.evt{width:100%;border-collapse:collapse;font-size:14px}
 .stack span{display:block;height:100%}
 .combos{display:grid;gap:6px;margin-top:8px}
 .combo{display:grid;grid-template-columns:5.5em minmax(0,1fr) 4.5em;gap:8px;align-items:center;font-size:14px}
+#livebox{margin-bottom:14px}
+.lrow{display:flex;flex-wrap:wrap;gap:10px 16px;align-items:center;margin:8px 0}
+.lrow label{display:flex;gap:6px;align-items:center;font-size:14px;color:var(--muted)}
+.lrow select{font:15px "Noto Sans KR",sans-serif;min-height:42px;border-radius:9px;border:2px solid var(--line);background:var(--panel);color:var(--ink);padding:0 8px;max-width:100%}
+.picker{display:grid;grid-template-columns:repeat(13,minmax(0,1fr));gap:3px;max-width:720px}
+.picker .pc{min-height:0;aspect-ratio:3/4;padding:0;border-radius:6px;border:1px solid #ccc;background:#fffef9;color:#1b1b1b;font:400 18px/1 "Do Hyeon",sans-serif;display:flex;flex-direction:column;align-items:center;justify-content:center}
+.picker .pc small{font-size:14px}
+.picker .pc.red{color:#d0213b}
+.picker .pc.sel{outline:3px solid var(--gold);outline-offset:1px;background:#fff3c4}
+.picker .pc:disabled{opacity:.25}
+@media(max-width:600px){.picker .pc{font-size:13px}.picker .pc small{font-size:10px}.lrow label{flex-direction:column;align-items:flex-start;width:100%}.lrow select{width:100%}}
 footer{border-top:1px solid var(--line);padding:18px 0 30px;font-size:13px;color:var(--muted)}
 @media(prefers-reduced-motion:no-preference){.result{animation:up .25s ease-out}@keyframes up{from{opacity:0;transform:translateY(6px)}}}
 </style>
@@ -146,12 +157,16 @@ footer{border-top:1px solid var(--line);padding:18px 0 30px;font-size:13px;color
 
 <main class="wrap">
   <section id="study" hidden>
+    <div class="sline" id="smodes"></div>
+    <div class="panel" id="livebox" hidden></div>
+    <div id="sresult">
     <div class="sbar" id="boards"></div>
     <div class="sline" id="lines"></div>
     <div class="sline" id="views"></div>
     <div class="sgrid">
       <div><div class="matrix" id="matrix"></div><div class="legend" id="mlegend"></div></div>
       <aside class="panel" id="sinfo"></aside>
+    </div>
     </div>
   </section>
   <div class="grid" id="practice">
@@ -167,7 +182,7 @@ footer{border-top:1px solid var(--line);padding:18px 0 30px;font-size:13px;color
 </main>
 
 <footer><div class="wrap">
-  프리플랍 차트는 6인 100BB 기본 초안(검증 전)이고, 플랍 정답과 EV는 직접 만든 솔버로 BTN vs BB 싱글 레이즈드 팟을 보드 16개에서 푼 결과야 (보드마다 오차가 표시돼).
+  프리플랍 차트는 6인 100BB 기본 초안(검증 전)이고, 플랍 정답과 EV는 직접 만든 솔버로 BTN vs BB 싱글 레이즈드 팟을 보드 16개에서 푼 결과야 (보드마다 오차가 표시돼). 턴·리버는 같은 솔버가 네 브라우저 안에서 바로 풀어.
   승률은 상대 레인지에서 무작위로 수천 번 뽑아 계산한 추정치야.
 </div></footer>
 

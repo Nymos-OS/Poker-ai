@@ -60,9 +60,15 @@ def main():
             "oop": d["spot"]["oop"],
             "ip": d["spot"]["ip"],
             "pot": d["spot"]["pot"],
+            "stack": d["spot"]["stack"],
             "expl": round(d["exploitability_pct_pot"], 2),
             "nodes": nodes,
         })
+    # solve_spots.py 의 보드 순서대로
+    sys.path.insert(0, str(ROOT / "tools"))
+    from solve_spots import FLOPS
+    order = {b: i for i, b in enumerate(FLOPS)}
+    spots.sort(key=lambda s: order.get(s["board"], 999))
     (dst / "spots.json").write_text(json.dumps(spots, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
     chart = json.loads((ROOT / "poker_ai/data/preflop_6max.json").read_text(encoding="utf-8"))
     eq = json.loads((ROOT / "poker_ai/data/preflop_equity.json").read_text(encoding="utf-8"))

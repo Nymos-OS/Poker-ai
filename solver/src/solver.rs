@@ -6,7 +6,18 @@
 use crate::cards::{mask_of, Card};
 use crate::eval::evaluate;
 use crate::tree::{collect_river_boards, Builder, Node, TreeConfig};
+#[cfg(feature = "native")]
 use rayon::prelude::*;
+
+/// 0..n 을 (가능하면 병렬로) 계산
+#[cfg(feature = "native")]
+fn pmap<T: Send, F: Fn(usize) -> T + Sync + Send>(n: usize, f: F) -> Vec<T> {
+    (0..n).into_par_iter().map(f).collect()
+}
+#[cfg(not(feature = "native"))]
+fn pmap<T, F: Fn(usize) -> T>(n: usize, f: F) -> Vec<T> {
+    (0..n).map(f).collect()
+}
 use std::collections::{HashMap, HashSet};
 
 /// 한 리버 보드에서 각 플레이어 핸드를 강도순으로 정렬한 표
@@ -98,9 +109,9 @@ impl Game {
 
         let mut boards = HashSet::new();
         collect_river_boards(&root, &mut boards);
-        let showdown: HashMap<u64, ShowdownTable> = boards
-            .into_par_iter()
-            .map(|bm| {
+        let boards: Vec<u64> = boards.into_iter().collect();
+        let showdown: HashMap<u64, ShowdownTable> = pmap(boards.len(), |bi| {
+                let bm = boards[bi];
                 let bcards: Vec<Card> = (0..52u8).filter(|c| bm & (1u64 << c) != 0).collect();
                 let mk = |p: usize| -> Vec<Entry> {
                     let mut v: Vec<(u32, u32)> = hands[p]
@@ -124,6 +135,7 @@ impl Game {
                 };
                 (bm, ShowdownTable { sorted: [mk(0), mk(1)] })
             })
+            .into_iter()
             .collect();
 
         Ok(Self { board, cfg, hands, init_reach, hand_mask, same, showdown, perm, root, action_nodes, iterations: 0 })
@@ -377,9 +389,7 @@ impl Ctx {
     {
         let g = self.g();
         let n = g.hands[p].len();
-        let parts: Vec<Vec<f32>> = (0..c.cards.len())
-            .into_par_iter()
-            .map(|i| {
+        let parts: Vec<Vec<f32>> = pmap(c.cards.len(), |i| {
                 let bit = 1u64 << c.cards[i];
                 let tr: Vec<f32> = reaches.0.iter().enumerate()
                     .map(|(h, &r)| if g.hand_mask[p][h] & bit != 0 { 0.0 } else { r }).collect();
@@ -401,8 +411,7 @@ impl Ctx {
                     }
                 }
                 acc
-            })
-            .collect();
+            });
         let mut out = vec![0f32; n];
         for v in parts {
             for h in 0..n {

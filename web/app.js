@@ -182,7 +182,7 @@ function lineName(spot, node) {
   if (!node.path.length) return `${who} 첫 액션`;
   return node.path.map((a, i) => `${i % 2 ? spot.ip : spot.oop} ${shortA(a)}`).join(' → ') + ` → ${who}`;
 }
-const LINE = (spot, node) => node.path.length ? node.path.map((a, i) => `${i % 2 ? spot.ip : spot.oop} ${showA(a)}`).join(' → ') : '플랍이 깔렸고 네가 먼저 액션해.';
+const LINE = (spot, node) => node.path.length ? node.path.map((a, i) => `${i % 2 ? spot.ip : spot.oop} ${showA(a)}`).join(' → ') : `${['플랍이', '턴이', '리버가'][boardCards(spot.board).length - 3]} 깔렸고 ${spot.oop}가 먼저 액션해.`;
 
 const HCLASSES = ['트립스 이상', '투페어', '오버페어', '탑페어', '미들 페어', '약한 페어', '드로우', '에어'];
 /** 보드 대비 내 핸드 분류 */
@@ -201,6 +201,7 @@ function handClass(hole, board) {
     const i = br.indexOf(Math.max(...hit));
     return i === 0 ? '탑페어' : i === 1 && br.length > 2 ? '미들 페어' : '약한 페어';
   }
+  if (board.length >= 5) return '에어';
   const d = draws([...hole, ...board]);
   return d.fd || d.oe ? '드로우' : '에어';
 }
@@ -503,11 +504,13 @@ function answerFlop(i) {
     <p class="note">EV는 이 플랍에서 이 핸드로 앞으로 가져갈 칩의 기대값이야 (지금 폴드 = 0). 솔버가 20% 이상 쓰는 액션은 손해 0으로 쳐. 손해가 팟의 1% 이하면 최선, 3% 이하 좋음, 8% 이하 부정확, 20% 이하 실수, 그 위는 큰 실수. 이 보드 솔버 오차는 팟의 ${spot.expl}%.</p>
     <div class="actions"><button id="next">다음 문제</button><a class="btn" href="#study" id="tostudy">이 상황 스터디에서 보기</a></div></div>`;
   $('next').onclick = showFlop;
-  $('tostudy').onclick = () => { study.s = SPOTS.indexOf(spot); study.n = spot.nodes.indexOf(node); study.cls = clsOf(h[0]); study.hc = ''; };
+  $('tostudy').onclick = () => { study.mode = 'lib'; study.s = SPOTS.indexOf(spot); study.n = spot.nodes.indexOf(node); study.cls = clsOf(h[0]); study.hc = ''; };
 }
 
 // ------------------------------------------------------------ 스터디
-const study = { s: 0, n: 0, cls: null, view: 'strategy', hc: '' };
+const study = { s: 0, n: 0, cls: null, view: 'strategy', hc: '', mode: 'lib' };
+const LIVE = [];
+const curList = () => study.mode === 'live' ? LIVE : SPOTS;
 const clsOf = h => { const a = h[0], b = h[2]; return a === b ? a + b : a + b + (h[1] === h[3] ? 's' : 'o'); };
 const stackHtml = (actions, probs) => `<div class="stack">${actions.map((a, i) => `<span style="width:${probs[i] * 100}%;background:${ACOLOR(a)}" title="${esc(showA(a))} ${pct(probs[i])}"></span>`).join('')}</div>`;
 const miniCard = c => { const s = SUITS[c & 3]; return `<span class="mini${s === 'h' || s === 'd' ? ' red' : ''}">${RANKS[c >> 2] === 'T' ? '10' : RANKS[c >> 2]}${SYM[s]}</span>`; };
@@ -530,9 +533,18 @@ function aggregate(node, board, filter) {
 }
 
 function showStudy() {
-  const spot = SPOTS[study.s], node = spot.nodes[study.n];
+  $('smodes').innerHTML = [['lib', '플랍 라이브러리'], ['live', '턴·리버 직접 풀기']].map(([k, v]) => `<button data-m="${k}" aria-pressed="${study.mode === k}">${v}</button>`).join('');
+  $('livebox').hidden = study.mode !== 'live';
+  if (study.mode === 'live') renderLiveBox();
+  const list = curList();
+  $('sresult').hidden = !list.length;
+  if (!list.length) return;
+  study.s = Math.min(study.s, list.length - 1);
+  const spot = list[study.s];
+  study.n = Math.min(study.n, spot.nodes.length - 1);
+  const node = spot.nodes[study.n];
   const board = boardCards(spot.board);
-  $('boards').innerHTML = SPOTS.map((sp, i) => `<button data-s="${i}" aria-pressed="${i === study.s}" title="${esc(sp.desc)}">${boardCards(sp.board).map(miniCard).join('')}</button>`).join('');
+  $('boards').innerHTML = list.map((sp, i) => `<button data-s="${i}" aria-pressed="${i === study.s}" title="${esc(sp.desc)}">${boardCards(sp.board).map(miniCard).join('')}</button>`).join('');
   $('lines').innerHTML = spot.nodes.map((n, i) => `<button data-n="${i}" aria-pressed="${i === study.n}">${esc(lineName(spot, n))}</button>`).join('');
   $('views').innerHTML = [['strategy', '전략'], ['ev', 'EV']].map(([k, v]) => `<button data-v="${k}" aria-pressed="${study.view === k}">${v}</button>`).join('');
   const hcOf = {};
@@ -592,11 +604,156 @@ function showStudy() {
   html += `<p class="note">이 보드 솔버 오차: 팟의 ${spot.expl}%</p>`;
   $('sinfo').innerHTML = html;
 }
-$('boards').addEventListener('click', e => { const b = e.target.closest('button'); if (b) { study.s = +b.dataset.s; study.cls = null; study.n = Math.min(study.n, SPOTS[study.s].nodes.length - 1); showStudy(); } });
+$('boards').addEventListener('click', e => { const b = e.target.closest('button'); if (b) { study.s = +b.dataset.s; study.cls = null; showStudy(); } });
+$('smodes').addEventListener('click', e => { const b = e.target.closest('button'); if (b) { study.mode = b.dataset.m; study.s = 0; study.n = 0; study.cls = null; study.hc = ''; showStudy(); } });
 $('lines').addEventListener('click', e => { const b = e.target.closest('button'); if (b) { study.n = +b.dataset.n; showStudy(); } });
 $('views').addEventListener('click', e => { const b = e.target.closest('button'); if (b) { study.view = b.dataset.v; showStudy(); } });
 $('matrix').addEventListener('click', e => { const b = e.target.closest('button'); if (b) { study.cls = b.dataset.c; showStudy(); } });
 $('sinfo').addEventListener('click', e => { const b = e.target.closest('button[data-h]'); if (b) { study.hc = study.hc === b.dataset.h ? '' : b.dataset.h; showStudy(); } });
+
+
+// ------------------------------------------------------------ 턴·리버 직접 풀기 (브라우저 안 솔버)
+const live = { from: '', line: 0, card: -1, size: 'fast', busy: false, prog: '', err: '' };
+let worker = null;
+const amountOf = a => parseFloat((a.match(/[\d.]+/) || [0])[0]);
+/** 라인이 끝난 뒤 팟과 남은 스택 */
+function afterLine(pot0, stack0, path) {
+  const bet = [0, 0]; let p = 0;
+  for (const a of path) {
+    if (/^(베팅|레이즈|올인)/.test(a)) bet[p] = amountOf(a);
+    else if (a === '콜') bet[p] = bet[1 - p];
+    p = 1 - p;
+  }
+  const b = Math.max(...bet);
+  return { pot: +(pot0 + 2 * b).toFixed(3), stack: +(stack0 - b).toFixed(3) };
+}
+/** 다음 카드로 넘어가는 라인들 (체크-체크, 콜로 끝남) + 그때 두 사람 레인지 */
+function lineEnds(spot) {
+  const byPath = new Map(spot.nodes.map(n => [n.path.join('|'), n]));
+  const out = [];
+  for (const n of spot.nodes) {
+    n.actions.forEach((a, ai) => {
+      const closes = a === '콜' || (a === '체크' && n.path.length >= 1 && n.path[n.path.length - 1] === '체크');
+      if (!closes) return;
+      const P = [...n.path, a];
+      if (P.some(x => x.startsWith('올인'))) return;
+      const rng = [null, null];
+      for (let k = P.length - 1; k >= 0; k--) {
+        const nd = byPath.get(P.slice(0, k).join('|')); if (!nd) continue;
+        const pl = nd.player === 'OOP' ? 0 : 1;
+        if (rng[pl]) continue;
+        const i = nd.actions.indexOf(P[k]);
+        rng[pl] = nd.hands.map(h => [h[0], +(h[1] * h[2][i]).toFixed(5)]).filter(x => x[1] > 1e-4);
+      }
+      if (!rng[0] || !rng[1] || !rng[0].length || !rng[1].length) return;
+      const { pot, stack } = afterLine(spot.pot, spot.stack, P);
+      if (stack <= 0.05) return;
+      const share = rng[0].reduce((s, x) => s + x[1], 0) / spot.nodes[0].hands.reduce((s, h) => s + h[1], 0);
+      out.push({ path: P, label: LINE(spot, { path: P }), oop: rng[0], ip: rng[1], pot, stack, share });
+    });
+  }
+  return out.sort((a, b) => b.share - a.share);
+}
+const fromList = () => [...SPOTS.map((sp, i) => ['L' + i, sp]), ...LIVE.map((sp, i) => ['V' + i, sp]).filter(([, sp]) => boardCards(sp.board).length === 4)];
+function fromSpot() { const f = fromList().find(([k]) => k === live.from) || fromList()[0]; live.from = f[0]; return f[1]; }
+
+function renderLiveBox() {
+  const sp = fromSpot();
+  const ends = lineEnds(sp);
+  live.line = Math.min(live.line, Math.max(0, ends.length - 1));
+  const board = boardCards(sp.board), isTurn = board.length === 3;
+  if (board.includes(live.card)) live.card = -1;
+  const opt = (v, label, sel) => `<option value="${esc(v)}"${v === sel ? ' selected' : ''}>${esc(label)}</option>`;
+  const grid = [];
+  for (let s = 3; s >= 0; s--) for (let r = 12; r >= 0; r--) {
+    const c = r * 4 + s, used = board.includes(c);
+    grid.push(`<button data-card="${c}" class="pc${SUITS[s] === 'h' || SUITS[s] === 'd' ? ' red' : ''}${c === live.card ? ' sel' : ''}" ${used || live.busy ? 'disabled' : ''} aria-label="${cardText(c)}">${RANKS[r] === 'T' ? '10' : RANKS[r]}<small>${SYM[SUITS[s]]}</small></button>`);
+  }
+  const e = ends[live.line];
+  $('livebox').innerHTML = `
+    <div class="lrow"><label>출발 보드 <select id="lv-from" ${live.busy ? 'disabled' : ''}>${fromList().map(([k, x]) => opt(k, `${boardCards(x.board).map(cardText).join(' ')}${x.live ? ' (직접 푼 턴)' : ' · ' + x.desc}`, live.from)).join('')}</select></label>
+    <label>${isTurn ? '플랍' : '턴'} 라인 <select id="lv-line" ${live.busy ? 'disabled' : ''}>${ends.map((x, i) => opt(String(i), `${x.label} (팟 ${x.pot.toFixed(1)}BB)`, String(live.line))).join('')}</select></label></div>
+    ${ends.length ? '' : '<p class="note">이 보드에서는 다음 카드로 넘어가는 라인이 없어.</p>'}
+    <h3>${isTurn ? '턴' : '리버'} 카드 고르기</h3>
+    <div class="picker">${grid.join('')}</div>
+    <div class="lrow">${isTurn ? `<label>베팅 크기 <select id="lv-size" ${live.busy ? 'disabled' : ''}>${opt('fast', '빠르게: 75% 한 가지 (10초 정도)', live.size)}${opt('full', '자세히: 50%, 100% 두 가지 (1분 정도)', live.size)}</select></label>` : '<span class="note">리버는 33%, 75%, 125% 세 가지 크기로 풀어 (1초 정도)</span>'}
+    <button class="act" id="lv-go" ${live.busy || live.card < 0 || !e ? 'disabled' : ''}>${live.card < 0 ? '카드를 먼저 골라줘' : `${cardText(live.card)} ${isTurn ? '턴' : '리버'} 풀기`}</button>
+    ${live.busy ? '<button id="lv-stop">그만</button>' : ''}</div>
+    <div class="note" id="lv-prog">${esc(live.err || live.prog)}</div>`;
+}
+
+function startSolve() {
+  const sp = fromSpot(), e = lineEnds(sp)[live.line];
+  if (!e || live.card < 0) return;
+  const board = sp.board + RANKS[live.card >> 2] + SUITS[live.card & 3];
+  const isTurn = boardCards(sp.board).length === 3;
+  const s1 = { bet: [0.75], raise: [0.6] }, s2 = { bet: [0.5, 1.0], raise: [0.6] }, sR = { bet: [0.33, 0.75, 1.25], raise: [0.6] };
+  const sizes = isTurn ? (live.size === 'full' ? [s1, s2, s2] : [s1, s1, s1]) : [s1, s1, sR];
+  const cfg = {
+    board, oop: e.oop, ip: e.ip, pot: e.pot, stack: e.stack, sizes, max_raises: 2,
+    max_iterations: isTurn ? 150 : 1000, target_exploitability: isTurn ? 0.5 : 0.2, check_every: 10, dump_depth: 2,
+  };
+  if (!worker) worker = new Worker('solver-worker.js');
+  const t0 = Date.now();
+  live.busy = true; live.err = ''; live.prog = '솔버 준비 중...'; renderLiveBox();
+  const meta = { name: sp.name, oop: sp.oop, ip: sp.ip, stack: e.stack, desc: `${sp.live ? sp.desc + ' → ' : `${sp.desc} · `}${e.label} → ${isTurn ? '턴' : '리버'} ${cardText(live.card)}`, ranges: [e.oop, e.ip] };
+  worker.onmessage = ev => {
+    const m = ev.data, sec = ((Date.now() - t0) / 1000).toFixed(0);
+    if (m.type === 'progress') {
+      live.prog = `${m.i}회 반복${m.e >= 0 ? ` · 오차 팟의 ${m.e.toFixed(2)}%` : ''} · ${sec}초`;
+      const el = $('lv-prog'); if (el) el.textContent = live.prog;
+      return;
+    }
+    live.busy = false;
+    if (m.type === 'error') { live.err = '못 풀었어: ' + m.error; renderLiveBox(); return; }
+    const spot = dumpToSpot(m.out, meta);
+    LIVE.unshift(spot); if (LIVE.length > 12) LIVE.pop();
+    live.prog = `다 풀었어: ${m.out.iterations}회 반복, 오차 팟의 ${m.out.exploitability_pct_pot.toFixed(2)}%, ${sec}초`;
+    live.card = -1;
+    study.s = 0; study.n = 0; study.cls = null; study.hc = '';
+    if (!isTurn) { /* 리버면 출발점은 그대로 */ } else live.from = 'V0';
+    showStudy();
+  };
+  worker.onerror = err => { live.busy = false; live.err = '솔버를 못 불러왔어: ' + (err.message || '알 수 없는 오류'); worker = null; renderLiveBox(); };
+  worker.postMessage(cfg);
+}
+
+/** 솔버 결과(트리 덤프) → 스터디 화면용 스팟 */
+function dumpToSpot(out, meta) {
+  const init = meta.ranges.map(r => Object.fromEntries(r));
+  const tot = init.map(m => Object.values(m).reduce((a, b) => a + b, 0));
+  const nodes = [];
+  const walk = (node, reach) => {
+    const p = node.player === 'OOP' ? 0 : 1;
+    const share = Object.values(reach[0]).reduce((a, b) => a + b, 0) / tot[0] * Object.values(reach[1]).reduce((a, b) => a + b, 0) / tot[1];
+    if (share >= 0.01) nodes.push({
+      path: node.path, player: node.player, pot: node.pot, actions: node.actions, summary: node.summary,
+      hands: node.hands.map(h => [h.hand, h.weight, h.strategy, h.ev]),
+      opp: Object.entries(reach[1 - p]).filter(x => x[1] > 1e-4), reach: share,
+    });
+    for (const ch of node.children) {
+      const ai = node.actions.indexOf(ch.path[ch.path.length - 1]);
+      const nr = [reach[0], reach[1]];
+      nr[p] = Object.fromEntries(node.hands.map(h => [h.hand, h.weight * h.strategy[ai]]));
+      walk(ch, nr);
+    }
+  };
+  walk(out.tree, init);
+  return { board: out.board, desc: meta.desc, name: meta.name, oop: meta.oop, ip: meta.ip, pot: out.tree.pot, stack: meta.stack, expl: +out.exploitability_pct_pot.toFixed(2), nodes, live: true };
+}
+
+$('livebox').addEventListener('change', e => {
+  if (e.target.id === 'lv-from') { live.from = e.target.value; live.line = 0; live.card = -1; }
+  if (e.target.id === 'lv-line') live.line = +e.target.value;
+  if (e.target.id === 'lv-size') live.size = e.target.value;
+  renderLiveBox();
+});
+$('livebox').addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b || b.disabled) return;
+  if (b.dataset.card != null) { live.card = +b.dataset.card; renderLiveBox(); }
+  else if (b.id === 'lv-go') startSolve();
+  else if (b.id === 'lv-stop') { worker && worker.terminate(); worker = null; live.busy = false; live.prog = '멈췄어.'; renderLiveBox(); }
+});
 
 // ------------------------------------------------------------ 분석
 function groupBy(arr, f) { const m = new Map(); for (const x of arr) { const k = f(x); if (!m.has(k)) m.set(k, []); m.get(k).push(x); } return m; }
@@ -699,7 +856,7 @@ function route() {
     if (m === mode) $('nav-' + m).setAttribute('aria-current', 'page'); else $('nav-' + m).removeAttribute('aria-current');
   }
   document.querySelector('.toggle').style.display = mode === 'flop' ? '' : 'none';
-  if (mode === 'study') { study.n = Math.min(study.n, SPOTS[study.s].nodes.length - 1); return showStudy(); }
+  if (mode === 'study') return showStudy();
   if (mode === 'analyze') return showAnalyze();
   (mode === 'flop' ? showFlop : showPreflop)();
 }
