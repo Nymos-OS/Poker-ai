@@ -44,7 +44,7 @@ SPOT = {
     "pot": 5.5,
     "stack": 97.5,
     "sizes": [
-        {"bet": [0.33], "raise": [0.6]},
+        {"bet": [0.33, 0.75], "raise": [0.6]},
         {"bet": [0.75], "raise": [0.6]},
         {"bet": [0.75], "raise": [0.6]},
     ],
@@ -69,7 +69,7 @@ def main():
         if out.exists() and not args.force:
             print(f"{flop}: 이미 있음, 건너뜀")
             continue
-        cfg = dict(SPOT, board=flop, max_iterations=args.iters, target_exploitability=args.target, dump_depth=2,
+        cfg = dict(SPOT, board=flop, max_iterations=args.iters, target_exploitability=args.target, dump_depth=4,
                    compress=True, check_every=20)
         cfg = {k: v for k, v in cfg.items() if k not in ("name", "oop", "ip")}
         with tempfile.TemporaryDirectory() as td:

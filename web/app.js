@@ -179,8 +179,9 @@ const whoOf = (spot, node) => node.player === 'OOP' ? spot.oop : spot.ip;
 /** 라인 이름 = 스팟이 달라도 같은 상황이면 같은 이름 (분석에서 묶는 기준) */
 function lineName(spot, node) {
   const who = whoOf(spot, node);
-  if (!node.path.length) return `${who} 첫 액션`;
-  return node.path.map((a, i) => `${i % 2 ? spot.ip : spot.oop} ${shortA(a)}`).join(' → ') + ` → ${who}`;
+  const st = ['', '턴: ', '리버: '][boardCards(spot.board).length - 3];
+  if (!node.path.length) return `${st}${who} 첫 액션`;
+  return st + node.path.map((a, i) => `${i % 2 ? spot.ip : spot.oop} ${shortA(a)}`).join(' → ') + ` → ${who}`;
 }
 const LINE = (spot, node) => node.path.length ? node.path.map((a, i) => `${i % 2 ? spot.ip : spot.oop} ${showA(a)}`).join(' → ') : `${['플랍이', '턴이', '리버가'][boardCards(spot.board).length - 3]} 깔렸고 ${spot.oop}가 먼저 액션해.`;
 
@@ -367,6 +368,9 @@ function answerPreflop(k) {
 let SPOTS = [];
 /** 연습 범위: board(보드 문자열), line(라인 이름), cls(핸드 분류), exact({board, path, hand}) */
 const drill = { board: '', line: '', cls: '', exact: null };
+const keyOf = sp => sp.key || sp.board;
+/** 연습 범위: 보드를 고르지 않으면 플랍 라이브러리, 고르면 그 스팟 (직접 푼 턴·리버 포함) */
+const pool = () => drill.board ? [...SPOTS, ...LIVE].filter(sp => keyOf(sp) === drill.board) : SPOTS;
 
 function actionNote(label, node) {
   const pot = node.pot;
@@ -380,10 +384,12 @@ function actionNote(label, node) {
 }
 
 function drillBar(retry) {
-  const lines = [...new Set(SPOTS.flatMap(sp => sp.nodes.map(n => lineName(sp, n))))];
+  if (drill.board && !pool().length) drill.board = '';
+  const lines = [...new Set(pool().flatMap(sp => sp.nodes.map(n => lineName(sp, n))))];
+  if (drill.line && !lines.includes(drill.line)) drill.line = '';
   const opt = (v, label, sel) => `<option value="${esc(v)}"${v === sel ? ' selected' : ''}>${esc(label)}</option>`;
   $('drill').innerHTML = `
-    <label>보드 <select id="d-board">${opt('', '전체 보드', drill.board)}${SPOTS.map(sp => opt(sp.board, `${boardCards(sp.board).map(cardText).join(' ')} · ${sp.desc}`, drill.board)).join('')}</select></label>
+    <label>보드 <select id="d-board">${opt('', '전체 보드', drill.board)}<optgroup label="플랍 라이브러리">${SPOTS.map(sp => opt(sp.board, `${boardCards(sp.board).map(cardText).join(' ')} · ${sp.desc}`, drill.board)).join('')}</optgroup>${LIVE.length ? `<optgroup label="직접 푼 턴·리버">${LIVE.map(sp => opt(sp.key, `${boardCards(sp.board).map(cardText).join(' ')} · ${sp.desc.split(' → ').slice(-2).join(' → ')}`, drill.board)).join('')}</optgroup>` : ''}</select></label>
     <label>상황 <select id="d-line">${opt('', '전체 상황', drill.line)}${lines.map(l => opt(l, l, drill.line)).join('')}</select></label>
     <label>핸드 <select id="d-cls">${opt('', '전체 핸드', drill.cls)}${HCLASSES.map(c => opt(c, c, drill.cls)).join('')}</select></label>
     ${retry ? '<span class="chip-note">틀렸던 문제 다시 풀기</span>' : ''}`;
@@ -396,15 +402,14 @@ $('drill').addEventListener('change', e => {
 /** 조건에 맞는 문제 하나 뽑기: [spot, node, hand] */
 function pickFlop() {
   if (drill.exact) {
-    const sp = SPOTS.find(s => s.board === drill.exact.board);
+    const sp = [...SPOTS, ...LIVE].find(s => s.board === drill.exact.board);
     const nd = sp && sp.nodes.find(n => n.path.join('|') === drill.exact.path);
     const h = nd && nd.hands.find(x => x[0] === drill.exact.hand);
     drill.exact = null;
     if (h) return [sp, nd, h];
   }
   const cand = [];
-  for (const sp of SPOTS) {
-    if (drill.board && sp.board !== drill.board) continue;
+  for (const sp of pool()) {
     const board = boardCards(sp.board);
     for (const nd of sp.nodes) {
       if (drill.line && lineName(sp, nd) !== drill.line) continue;
@@ -449,14 +454,14 @@ function showFlop() {
   const o = outs(hole, board);
   const opponent = node.player === 'OOP' ? spot.ip : spot.oop;
   $('info').innerHTML = `<h2>고르기 전에 보기</h2>
-    <div class="big">${pct(eq)}<small>${esc(opponent)} 레인지 상대 승률 (리버까지)</small></div>
+    <div class="big">${pct(eq)}<small>${esc(opponent)} 레인지 상대 승률${board.length < 5 ? ' (리버까지)' : ''}</small></div>
     <p class="note">지금 내 핸드: <b>${handClass(hole, board)}</b> (${CAT[category(evaluate([...hole, ...board]))]})</p>
     <h3>지금 이 순간, ${esc(opponent)}가 들고 있을 핸드들과 비교</h3>
     ${wtl(now)}
     <h3>${esc(opponent)} 레인지 구성</h3>
     ${rows(mix)}
-    <h3>다음 카드</h3>
-    <p class="note">족보가 좋아지는 카드 ${o}장 · 턴에 ${pct(o / 47)}, 리버까지 ${pct(1 - (1 - o / 47) * (1 - o / 46))}</p>
+    ${board.length >= 5 ? '' : board.length === 4 ? `<h3>리버 카드</h3><p class="note">족보가 좋아지는 카드 ${o}장 · 리버에 ${pct(o / 46)}</p>` : `<h3>다음 카드</h3>
+    <p class="note">족보가 좋아지는 카드 ${o}장 · 턴에 ${pct(o / 47)}, 리버까지 ${pct(1 - (1 - o / 47) * (1 - o / 46))}</p>`}
     <h3>액션별 기준</h3>
     ${node.actions.map(a => `<div class="row" style="grid-template-columns:7.5em minmax(0,1fr)"><span>${esc(showA(a))}</span><span class="note">${esc(actionNote(a, node))}</span></div>`).join('')}
     <div id="peekbox"></div>`;
@@ -533,8 +538,10 @@ function aggregate(node, board, filter) {
 }
 
 function showStudy() {
-  $('smodes').innerHTML = [['lib', '플랍 라이브러리'], ['live', '턴·리버 직접 풀기']].map(([k, v]) => `<button data-m="${k}" aria-pressed="${study.mode === k}">${v}</button>`).join('');
+  $('smodes').innerHTML = [['lib', '플랍 라이브러리'], ['agg', '보드별 비교'], ['live', '턴·리버 직접 풀기']].map(([k, v]) => `<button data-m="${k}" aria-pressed="${study.mode === k}">${v}</button>`).join('');
   $('livebox').hidden = study.mode !== 'live';
+  $('aggbox').hidden = study.mode !== 'agg';
+  if (study.mode === 'agg') { $('sresult').hidden = true; return showAgg(); }
   if (study.mode === 'live') renderLiveBox();
   const list = curList();
   $('sresult').hidden = !list.length;
@@ -602,6 +609,7 @@ function showStudy() {
     <p class="note">막대 색은 표 아래 범례와 같아. 오른쪽 숫자는 승률, 아래 숫자는 액션별 EV(BB)야. 굵은 글씨가 솔버가 20% 이상 쓰는 액션.</p>`;
   } else html += `<p class="note">표에서 핸드를 누르면 무늬별 전략, 액션별 EV, 승률이 나와.</p>`;
   html += `<p class="note">이 보드 솔버 오차: 팟의 ${spot.expl}%</p>`;
+  if (spot.live) html += `<div class="actions" style="justify-content:flex-start"><button class="act" id="practice-live">이 스팟으로 연습하기</button></div>`;
   $('sinfo').innerHTML = html;
 }
 $('boards').addEventListener('click', e => { const b = e.target.closest('button'); if (b) { study.s = +b.dataset.s; study.cls = null; showStudy(); } });
@@ -609,12 +617,14 @@ $('smodes').addEventListener('click', e => { const b = e.target.closest('button'
 $('lines').addEventListener('click', e => { const b = e.target.closest('button'); if (b) { study.n = +b.dataset.n; showStudy(); } });
 $('views').addEventListener('click', e => { const b = e.target.closest('button'); if (b) { study.view = b.dataset.v; showStudy(); } });
 $('matrix').addEventListener('click', e => { const b = e.target.closest('button'); if (b) { study.cls = b.dataset.c; showStudy(); } });
-$('sinfo').addEventListener('click', e => { const b = e.target.closest('button[data-h]'); if (b) { study.hc = study.hc === b.dataset.h ? '' : b.dataset.h; showStudy(); } });
+$('sinfo').addEventListener('click', e => {
+  if (e.target.closest('#practice-live')) { drill.board = curList()[study.s].key; drill.line = ''; drill.cls = ''; drill.exact = null; location.hash = '#flop'; return; }
+  const b = e.target.closest('button[data-h]'); if (b) { study.hc = study.hc === b.dataset.h ? '' : b.dataset.h; showStudy(); } });
 
 
 // ------------------------------------------------------------ 턴·리버 직접 풀기 (브라우저 안 솔버)
 const live = { from: '', line: 0, card: -1, size: 'fast', busy: false, prog: '', err: '' };
-let worker = null;
+let worker = null, liveSeq = 0;
 const amountOf = a => parseFloat((a.match(/[\d.]+/) || [0])[0]);
 /** 라인이 끝난 뒤 팟과 남은 스택 */
 function afterLine(pot0, stack0, path) {
@@ -691,7 +701,7 @@ function startSolve() {
   const sizes = isTurn ? (live.size === 'full' ? [s1, s2, s2] : [s1, s1, s1]) : [s1, s1, sR];
   const cfg = {
     board, oop: e.oop, ip: e.ip, pot: e.pot, stack: e.stack, sizes, max_raises: 2,
-    max_iterations: isTurn ? 150 : 1000, target_exploitability: isTurn ? 0.5 : 0.2, check_every: 10, dump_depth: 2,
+    max_iterations: isTurn ? 150 : 1000, target_exploitability: isTurn ? 0.5 : 0.2, check_every: isTurn ? 25 : 50, dump_depth: isTurn ? 4 : 3,
   };
   if (!worker) worker = new Worker('solver-worker.js');
   const t0 = Date.now();
@@ -739,7 +749,7 @@ function dumpToSpot(out, meta) {
     }
   };
   walk(out.tree, init);
-  return { board: out.board, desc: meta.desc, name: meta.name, oop: meta.oop, ip: meta.ip, pot: out.tree.pot, stack: meta.stack, expl: +out.exploitability_pct_pot.toFixed(2), nodes, live: true };
+  return { key: 'v' + (++liveSeq), board: out.board, desc: meta.desc, name: meta.name, oop: meta.oop, ip: meta.ip, pot: out.tree.pot, stack: meta.stack, expl: +out.exploitability_pct_pot.toFixed(2), nodes, live: true };
 }
 
 $('livebox').addEventListener('change', e => {
@@ -755,6 +765,49 @@ $('livebox').addEventListener('click', e => {
   else if (b.id === 'lv-stop') { worker && worker.terminate(); worker = null; live.busy = false; live.prog = '멈췄어.'; renderLiveBox(); }
 });
 
+
+// ------------------------------------------------------------ 보드별 비교 (라이브러리 전체)
+const agg = { line: '', sort: 'board', dir: 1 };
+function showAgg() {
+  const lines = [];
+  SPOTS.forEach(sp => sp.nodes.forEach(n => { const l = lineName(sp, n); if (!lines.includes(l)) lines.push(l); }));
+  if (!lines.includes(agg.line)) agg.line = lines[0];
+  const rowsData = SPOTS.map((sp, si) => {
+    const ni = sp.nodes.findIndex(n => lineName(sp, n) === agg.line);
+    if (ni < 0) return null;
+    const n = sp.nodes[ni];
+    const tw = n.hands.reduce((s, h) => s + h[1], 0);
+    const ev = n.hands[0] && n.hands[0][3].length ? n.hands.reduce((s, h) => s + evTotal(h) * h[1], 0) / tw : NaN;
+    return { sp, si, ni, n, ev, evp: ev / n.pot };
+  }).filter(Boolean);
+  // 액션 이름은 보드마다 같지만 (같은 트리), 혹시 다르면 그 보드 것을 쓴다
+  const acts = rowsData.length ? rowsData[0].n.actions : [];
+  const freq = (r, k) => { const i = r.n.actions.indexOf(acts[k]); return i < 0 ? 0 : r.n.summary[i]; };
+  const key = r => agg.sort === 'board' ? r.si : agg.sort === 'ev' ? r.evp : freq(r, +agg.sort);
+  rowsData.sort((a, b) => (key(a) - key(b)) * agg.dir);
+  const mean = f => rowsData.reduce((s, r) => s + f(r), 0) / (rowsData.length || 1);
+  const head = (k, label) => `<th><button class="sort${agg.sort === k ? ' on' : ''}" data-sort="${k}">${label}${agg.sort === k ? (agg.dir > 0 ? ' ▲' : ' ▼') : ''}</button></th>`;
+  const who = rowsData.length ? whoOf(rowsData[0].sp, rowsData[0].n) : '';
+  $('aggbox').innerHTML = `
+    <div class="lrow"><label>상황 <select id="agg-line">${lines.map(l => `<option${l === agg.line ? ' selected' : ''}>${esc(l)}</option>`).join('')}</select></label>
+    <span class="note">${esc(who)}가 보드마다 어떻게 다르게 치는지 비교해. 제목을 누르면 정렬돼.</span></div>
+    <div class="aggwrap"><table class="evt agg"><thead><tr>${head('board', '보드')}<th>전략</th>${acts.map((a, k) => head(String(k), esc(shortA(a)))).join('')}${head('ev', 'EV')}<th></th></tr></thead><tbody>
+    ${rowsData.map(r => `<tr><td><span class="mb">${boardCards(r.sp.board).map(miniCard).join('')}</span><small class="note">${esc(r.sp.desc)}</small></td>
+      <td class="bar-td">${stackHtml(acts, acts.map((_, k) => freq(r, k)))}</td>
+      ${acts.map((_, k) => `<td>${pct(freq(r, k))}</td>`).join('')}
+      <td>${isNaN(r.ev) ? '-' : `${r.ev.toFixed(2)}<small> (${pct(r.evp)})</small>`}</td>
+      <td><button class="small" data-open="${r.si}:${r.ni}">보기</button></td></tr>`).join('')}
+    <tr class="avg"><td><b>평균</b></td><td class="bar-td">${stackHtml(acts, acts.map((_, k) => mean(r => freq(r, k))))}</td>${acts.map((_, k) => `<td><b>${pct(mean(r => freq(r, k)))}</b></td>`).join('')}<td><b>${mean(r => r.ev).toFixed(2)}</b></td><td></td></tr>
+    </tbody></table></div>
+    <p class="note">EV는 그 상황에서 ${esc(who)} 레인지 전체의 평균 기대값(BB)이고, 괄호는 팟 대비 비율이야. 이 상황에 가지 않는 보드는 빠져 있어.</p>`;
+}
+$('aggbox').addEventListener('change', e => { if (e.target.id === 'agg-line') { agg.line = e.target.value; showAgg(); } });
+$('aggbox').addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b) return;
+  if (b.dataset.sort) { if (agg.sort === b.dataset.sort) agg.dir = -agg.dir; else { agg.sort = b.dataset.sort; agg.dir = b.dataset.sort === 'board' ? 1 : -1; } showAgg(); }
+  if (b.dataset.open) { const [si, ni] = b.dataset.open.split(':').map(Number); study.mode = 'lib'; study.s = si; study.n = ni; study.cls = null; study.hc = ''; showStudy(); scrollTo(0, 0); }
+});
+
 // ------------------------------------------------------------ 분석
 function groupBy(arr, f) { const m = new Map(); for (const x of arr) { const k = f(x); if (!m.has(k)) m.set(k, []); m.get(k).push(x); } return m; }
 const avg = (arr, f) => arr.reduce((s, x) => s + f(x), 0) / (arr.length || 1);
@@ -765,7 +818,7 @@ function showAnalyze() {
   const el = $('analyze');
   if (!F.length && !P.length) {
     el.innerHTML = `<div class="panel"><h2>아직 기록이 없어</h2><p>플랍 연습이나 프리플랍 연습을 풀면 여기에 GTO 점수, EV 손실, 약점이 정리돼.</p>
-      <div class="actions" style="justify-content:flex-start"><a class="btn act" href="#flop">플랍 연습 하러 가기</a><a class="btn" href="#preflop">프리플랍 연습</a></div></div>`;
+      <div class="actions" style="justify-content:flex-start"><a class="btn act" href="#flop">플랍 연습 하러 가기</a><a class="btn" href="#preflop">프리포스트플랍 연습</a></div></div>`;
     return;
   }
   let html = '';
@@ -775,7 +828,7 @@ function showAnalyze() {
     const recent = F.slice(-20), recentScore = Math.round(avg(recent, r => r.s));
     const dist = GRADES.map(g => [g, F.filter(r => r.g === g.k).length]);
     html += `<div class="kpis">
-      <div class="kpi"><b>${score}</b><span>GTO 점수 (플랍 ${F.length}문제)</span></div>
+      <div class="kpi"><b>${score}</b><span>GTO 점수 (포스트플랍 ${F.length}문제)</span></div>
       <div class="kpi"><b>${recentScore}</b><span>최근 ${recent.length}문제 점수</span></div>
       <div class="kpi"><b>${(loss / F.length).toFixed(2)}</b><span>결정당 평균 EV 손실 (BB)</span></div>
       <div class="kpi"><b>${loss.toFixed(1)}</b><span>총 EV 손실 (BB)</span></div>

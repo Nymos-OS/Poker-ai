@@ -6,7 +6,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 
 
-MIN_REACH = 0.03  # 레인지의 3% 미만만 도착하는 노드는 연습/스터디에서 뺀다
+MIN_REACH = 0.02  # 이 노드에 올 확률이 2% 미만이면 연습/스터디에서 뺀다
 
 
 def walk(node, reach, out):

@@ -144,6 +144,14 @@ table.evt{width:100%;border-collapse:collapse;font-size:14px}
 .picker .pc.sel{outline:3px solid var(--gold);outline-offset:1px;background:#fff3c4}
 .picker .pc:disabled{opacity:.25}
 @media(max-width:600px){.picker .pc{font-size:13px}.picker .pc small{font-size:10px}.lrow label{flex-direction:column;align-items:flex-start;width:100%}.lrow select{width:100%}}
+.aggwrap{overflow-x:auto}
+table.agg td{white-space:nowrap}
+table.agg td small.note{display:block;font-size:12px}
+table.agg .mb{display:inline-flex;gap:2px}
+table.agg .bar-td{min-width:140px;width:30%}
+table.agg tr.avg td{background:light-dark(#f1ead9,#1b2c23)}
+button.sort{border:0;background:none;padding:0;min-height:32px;font:600 14px "Noto Sans KR",sans-serif;color:var(--muted);cursor:pointer}
+button.sort.on{color:var(--ink)}
 footer{border-top:1px solid var(--line);padding:18px 0 30px;font-size:13px;color:var(--muted)}
 @media(prefers-reduced-motion:no-preference){.result{animation:up .25s ease-out}@keyframes up{from{opacity:0;transform:translateY(6px)}}}
 </style>
@@ -151,7 +159,7 @@ footer{border-top:1px solid var(--line);padding:18px 0 30px;font-size:13px;color
 <body>
 <header><div class="wrap top">
   <h1>포커 GTO 연습장</h1>
-  <nav><a href="#study" id="nav-study">스터디</a><a href="#preflop" id="nav-preflop">프리플랍 연습</a><a href="#flop" id="nav-flop">플랍 연습</a><a href="#analyze" id="nav-analyze">분석</a></nav>
+  <nav><a href="#study" id="nav-study">스터디</a><a href="#preflop" id="nav-preflop">프리플랍 연습</a><a href="#flop" id="nav-flop">포스트플랍 연습</a><a href="#analyze" id="nav-analyze">분석</a></nav>
   <div class="score" id="score">아직 푼 문제 없음</div>
 </div></header>
 
@@ -159,6 +167,7 @@ footer{border-top:1px solid var(--line);padding:18px 0 30px;font-size:13px;color
   <section id="study" hidden>
     <div class="sline" id="smodes"></div>
     <div class="panel" id="livebox" hidden></div>
+    <div class="panel" id="aggbox" hidden></div>
     <div id="sresult">
     <div class="sbar" id="boards"></div>
     <div class="sline" id="lines"></div>
