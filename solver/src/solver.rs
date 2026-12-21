@@ -53,7 +53,8 @@ pub struct Game {
 // DCFR 기본 파라미터 (Brown & Sandholm 2019)
 const ALPHA: f64 = 1.5;
 const BETA: f64 = 0.0;
-const GAMMA: f64 = 3.0;
+// 평균 전략 가중치: 플랍 300회 시험에서 γ=3 1.01% → γ=8 0.48% (팟 대비 착취도)
+const GAMMA: f64 = 8.0;
 
 struct Discount {
     pos: f32,
