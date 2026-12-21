@@ -55,6 +55,7 @@ SPOT = {
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--iters", type=int, default=200)
+    ap.add_argument("--check", type=int, default=20, help="착취도 확인 간격 (반복)")
     ap.add_argument("--target", type=float, default=1.0, help="착취도 목표 (팟 대비 %%)")
     ap.add_argument("--only", nargs="*", help="이 플랍만")
     ap.add_argument("--force", action="store_true", help="이미 푼 것도 다시 풀기")
@@ -70,7 +71,7 @@ def main():
             print(f"{flop}: 이미 있음, 건너뜀")
             continue
         cfg = dict(SPOT, board=flop, max_iterations=args.iters, target_exploitability=args.target, dump_depth=4,
-                   compress=True, check_every=20)
+                   compress=True, check_every=args.check)
         cfg = {k: v for k, v in cfg.items() if k not in ("name", "oop", "ip")}
         with tempfile.TemporaryDirectory() as td:
             cp, rp = Path(td) / "c.json", Path(td) / "r.json"

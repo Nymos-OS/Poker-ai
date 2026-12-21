@@ -83,6 +83,16 @@ pub enum Store {
     U16 { q: Vec<u16>, scale: f32 },
 }
 
+thread_local! {
+    static RNG: std::cell::Cell<u64> = const { std::cell::Cell::new(0x9E37_79B9_7F4A_7C15) };
+}
+fn rng_next() -> u64 {
+    RNG.with(|c| c.get())
+}
+fn rng_store(r: u64) {
+    RNG.with(|c| c.set(r));
+}
+
 impl Store {
     pub fn new(n: usize, compress: bool, signed: bool) -> Self {
         match (compress, signed) {
@@ -137,9 +147,16 @@ impl Store {
                 let m = v.iter().fold(0f32, |m, &x| m.max(x));
                 *scale = m / u16::MAX as f32;
                 let inv = if m > 0.0 { u16::MAX as f32 / m } else { 0.0 };
+                // 확률적 반올림: 반복마다 더해지는 작은 값이 반올림에 묻혀 사라지지 않게 (기댓값은 정확)
+                let mut r = rng_next();
                 for (d, &x) in q.iter_mut().zip(v) {
-                    *d = (x.max(0.0) * inv + 0.5) as u16;
+                    r ^= r << 13;
+                    r ^= r >> 7;
+                    r ^= r << 17;
+                    let u = (r >> 40) as f32 * (1.0 / (1u64 << 24) as f32);
+                    *d = (x.max(0.0) * inv + u).min(u16::MAX as f32) as u16;
                 }
+                rng_store(r);
             }
         }
     }

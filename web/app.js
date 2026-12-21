@@ -701,7 +701,7 @@ function renderLiveBox() {
     ${ends.length ? '' : '<p class="note">이 보드에서는 다음 카드로 넘어가는 라인이 없어.</p>'}
     <h3>${isTurn ? '턴' : '리버'} 카드 고르기</h3>
     <div class="picker">${grid.join('')}</div>
-    <div class="lrow">${isTurn ? `<label>베팅 크기 <select id="lv-size" ${live.busy ? 'disabled' : ''}>${opt('fast', '빠르게: 75% 한 가지 (10초 정도)', live.size)}${opt('full', '자세히: 50%, 100% 두 가지 (1분 정도)', live.size)}</select></label>` : '<span class="note">리버는 33%, 75%, 125% 세 가지 크기로 풀어 (1초 정도)</span>'}
+    <div class="lrow">${isTurn ? `<label>베팅 크기 <select id="lv-size" ${live.busy ? 'disabled' : ''}>${opt('fast', '빠르게: 75% 한 가지 (30초 정도)', live.size)}${opt('full', '자세히: 50%, 100% 두 가지 (2분 정도)', live.size)}</select></label>` : '<span class="note">리버는 33%, 75%, 125% 세 가지 크기로 풀어 (1초 정도)</span>'}
     <button class="act" id="lv-go" ${live.busy || live.card < 0 || !e ? 'disabled' : ''}>${live.card < 0 ? '카드를 먼저 골라줘' : `${cardText(live.card)} ${isTurn ? '턴' : '리버'} 풀기`}</button>
     ${live.busy ? '<button id="lv-stop">그만</button>' : ''}</div>
     <div class="note" id="lv-prog">${esc(live.err || live.prog)}</div>`;
@@ -716,7 +716,7 @@ function startSolve() {
   const sizes = isTurn ? (live.size === 'full' ? [s1, s2, s2] : [s1, s1, s1]) : [s1, s1, sR];
   const cfg = {
     board, oop: e.oop, ip: e.ip, pot: e.pot, stack: e.stack, sizes, max_raises: 2,
-    max_iterations: isTurn ? 150 : 1000, target_exploitability: isTurn ? 0.5 : 0.2, check_every: isTurn ? 25 : 50, dump_depth: isTurn ? 4 : 3,
+    max_iterations: isTurn ? (live.size === 'full' ? 300 : 400) : 2000, target_exploitability: isTurn ? (live.size === 'full' ? 0.3 : 0.25) : 0.1, check_every: isTurn ? 25 : 50, dump_depth: isTurn ? 4 : 3,
   };
   if (!worker) worker = new Worker('solver-worker.js');
   const t0 = Date.now();
