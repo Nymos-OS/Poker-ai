@@ -622,6 +622,21 @@ $('sinfo').addEventListener('click', e => {
   const b = e.target.closest('button[data-h]'); if (b) { study.hc = study.hc === b.dataset.h ? '' : b.dataset.h; showStudy(); } });
 
 
+
+/** EV를 "지금 이 자리에서 폴드 = 0" 기준으로: 이번 스트리트에 이미 낸 칩을 더해준다 */
+function normEV(spot) {
+  for (const n of spot.nodes) {
+    const bet = [0, 0]; let p = 0;
+    for (const a of n.path) {
+      if (/^(베팅|레이즈|올인)/.test(a)) bet[p] = amountOf(a); else if (a === '콜') bet[p] = bet[1 - p];
+      p = 1 - p;
+    }
+    const inv = bet[n.player === 'OOP' ? 0 : 1];
+    if (inv) n.hands.forEach(h => { h[3] = h[3].map(x => +(x + inv).toFixed(2)); });
+  }
+  return spot;
+}
+
 // ------------------------------------------------------------ 턴·리버 직접 풀기 (브라우저 안 솔버)
 const live = { from: '', line: 0, card: -1, size: 'fast', busy: false, prog: '', err: '' };
 let worker = null, liveSeq = 0;
@@ -749,7 +764,7 @@ function dumpToSpot(out, meta) {
     }
   };
   walk(out.tree, init);
-  return { key: 'v' + (++liveSeq), board: out.board, desc: meta.desc, name: meta.name, oop: meta.oop, ip: meta.ip, pot: out.tree.pot, stack: meta.stack, expl: +out.exploitability_pct_pot.toFixed(2), nodes, live: true };
+  return normEV({ key: 'v' + (++liveSeq), board: out.board, desc: meta.desc, name: meta.name, oop: meta.oop, ip: meta.ip, pot: out.tree.pot, stack: meta.stack, expl: +out.exploitability_pct_pot.toFixed(2), nodes, live: true });
 }
 
 $('livebox').addEventListener('change', e => {
@@ -925,7 +940,7 @@ Promise.all([fetch('data/preflop.json').then(r => r.json()), fetch('data/spots.j
     PRE = pre; EQ = pre.equity; ORDER = Object.keys(EQ);
     for (const p of POS) OPEN[p] = parseClasses(pre.chart.open[p]);
     BB3 = parseClasses(pre.chart.bb_vs_btn['3bet']); BBC = parseClasses(pre.chart.bb_vs_btn.call);
-    SPOTS = spots;
+    SPOTS = spots.map(normEV);
     route();
   })
   .catch(err => { $('table').innerHTML = `<div class="line">데이터를 못 불러왔어: ${esc(err.message)}</div>`; });
