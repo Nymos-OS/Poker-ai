@@ -74,7 +74,7 @@ fn run() -> Result<(), String> {
         let (swaps, _) = gto_solver::solver::suit_symmetry(&hands, &weights);
         let mut b = gto_solver::tree::Builder::new(&cfg, [0, 0]).with_swaps(swaps);
         let root = b.build(&board);
-        let bpe = if cfg.compress { 4 } else { 8 };
+        let bpe = if cfg.compress { 6 } else { 8 };
         let per_node = |n: &gto_solver::tree::Node| -> usize {
             fn walk(n: &gto_solver::tree::Node, h: [usize; 2], bpe: usize) -> usize {
                 use gto_solver::tree::Node;

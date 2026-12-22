@@ -74,11 +74,10 @@ pub struct ActionNode {
     pub strat_sum: Store,
 }
 
-/// 후회값/전략 합 저장소. 압축 모드면 노드마다 배율 하나 + 16비트 정수로 저장한다.
+/// 후회값/전략 합 저장소. 압축 모드면 전략 합만 노드마다 배율 하나 + 16비트 정수로 저장한다.
+/// (후회값은 16비트로 줄이면 핸드끼리 크기 차이가 큰 보드에서 수렴이 멈춰서 항상 32비트)
 pub enum Store {
     F32(Vec<f32>),
-    /// 부호 있는 값 (후회값): v = q * scale
-    I16 { q: Vec<i16>, scale: f32 },
     /// 0 이상 값 (전략 합): v = q * scale
     U16 { q: Vec<u16>, scale: f32 },
 }
@@ -95,16 +94,11 @@ fn rng_store(r: u64) {
 
 impl Store {
     pub fn new(n: usize, compress: bool, signed: bool) -> Self {
-        match (compress, signed) {
-            (false, _) => Store::F32(vec![0.0; n]),
-            (true, true) => Store::I16 { q: vec![0; n], scale: 0.0 },
-            (true, false) => Store::U16 { q: vec![0; n], scale: 0.0 },
-        }
+        if compress && !signed { Store::U16 { q: vec![0; n], scale: 0.0 } } else { Store::F32(vec![0.0; n]) }
     }
     pub fn len(&self) -> usize {
         match self {
             Store::F32(v) => v.len(),
-            Store::I16 { q, .. } => q.len(),
             Store::U16 { q, .. } => q.len(),
         }
     }
@@ -114,7 +108,6 @@ impl Store {
     pub fn bytes(&self) -> usize {
         match self {
             Store::F32(v) => v.len() * 4,
-            Store::I16 { q, .. } => q.len() * 2,
             Store::U16 { q, .. } => q.len() * 2,
         }
     }
@@ -123,7 +116,6 @@ impl Store {
         out.clear();
         match self {
             Store::F32(v) => out.extend_from_slice(v),
-            Store::I16 { q, scale } => out.extend(q.iter().map(|&x| x as f32 * scale)),
             Store::U16 { q, scale } => out.extend(q.iter().map(|&x| x as f32 * scale)),
         }
     }
@@ -135,14 +127,6 @@ impl Store {
     pub fn set(&mut self, v: &[f32]) {
         match self {
             Store::F32(d) => d.copy_from_slice(v),
-            Store::I16 { q, scale } => {
-                let m = v.iter().fold(0f32, |m, &x| m.max(x.abs()));
-                *scale = m / i16::MAX as f32;
-                let inv = if m > 0.0 { i16::MAX as f32 / m } else { 0.0 };
-                for (d, &x) in q.iter_mut().zip(v) {
-                    *d = { let y = x * inv; (y + 0.5f32.copysign(y)) as i16 };
-                }
-            }
             Store::U16 { q, scale } => {
                 let m = v.iter().fold(0f32, |m, &x| m.max(x));
                 *scale = m / u16::MAX as f32;
