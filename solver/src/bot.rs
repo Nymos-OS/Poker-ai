@@ -73,6 +73,10 @@ pub struct StreetPlan {
     pub max_raises: u32,
     /// 스트리트 첫 결정에서 풀이에 쓸 시간 (ms)
     pub solve_ms: u64,
+    /// 베팅을 마주했을 때 그 자리에서 다시 푸는 트리의 크기. 있으면 상대 베팅에 늘 다시 푼다.
+    /// (처음 트리는 레이즈 크기 없이 가볍게 → 반복을 많이 돌리고, 레이즈는 실제로 필요할 때만 넣는다)
+    #[serde(default)]
+    pub resolve: Option<[BetSizes; 3]>,
 }
 
 #[derive(Deserialize, Clone, Debug)]
@@ -97,6 +101,8 @@ pub struct Config {
     pub time_scale: f64,
     /// 플랍은 블루프린트로 치고 턴부터 실시간으로 푼다 (리브라투스 방식)
     pub flop_blueprint: bool,
+    /// 상대 액션 확률의 하한 (레인지 좁힐 때)
+    pub range_floor: f32,
 }
 
 fn sz(bet: &[f32], raise: &[f32]) -> BetSizes {
@@ -110,16 +116,20 @@ impl Default for Config {
                 sizes: [sz(&[0.33, 0.75], &[]), sz(&[0.75], &[]), sz(&[0.75], &[])],
                 max_raises: 2,
                 solve_ms: 25_000,
+                resolve: None,
             },
+            // 턴 시험 (넓은 레인지 500/450): 레이즈 크기를 넣으면 반복당 5배 느림. 빼면 100회 6.8초에 1.6%
             turn: StreetPlan {
-                sizes: [sz(&[0.75], &[]), sz(&[0.5, 1.0], &[0.6]), sz(&[0.5, 1.0], &[])],
+                sizes: [sz(&[0.75], &[]), sz(&[0.5, 1.0], &[]), sz(&[0.5, 1.0], &[])],
                 max_raises: 2,
-                solve_ms: 10_000,
+                solve_ms: 8_000,
+                resolve: Some([sz(&[0.75], &[]), sz(&[0.5, 1.0], &[0.6]), sz(&[0.5, 1.0], &[])]),
             },
             river: StreetPlan {
                 sizes: [sz(&[0.75], &[]), sz(&[0.75], &[]), sz(&[0.33, 0.75, 1.25], &[0.6])],
                 max_raises: 3,
                 solve_ms: 3_000,
+                resolve: None,
             },
             refine_ms: 2_000,
             purify: 0.05,
@@ -129,6 +139,7 @@ impl Default for Config {
             max_cached_solves: 1,
             time_scale: 1.0,
             flop_blueprint: true,
+            range_floor: 0.01,
         }
     }
 }
@@ -336,6 +347,8 @@ pub struct Engine {
     blueprint: Option<Trainer>,
     cache: HashMap<String, HandCache>,
     rng: Rng,
+    /// 다른 스택 깊이용 블루프린트들. 핸드마다 유효 스택에 가장 가까운 것을 blueprint 자리로 바꿔 쓴다
+    pool: Vec<Trainer>,
 }
 
 /// 솔버 좌석: 포스트플랍에선 BB(자리 1)가 OOP(0), 버튼(자리 0)이 IP(1)
@@ -345,10 +358,33 @@ fn solver_seat(seat: usize) -> usize {
 
 impl Engine {
     pub fn new(cfg: Config, blueprint: Option<Trainer>, seed: u64) -> Self {
-        Self { cfg, blueprint, cache: HashMap::new(), rng: Rng::new(seed) }
+        Self { cfg, blueprint, cache: HashMap::new(), rng: Rng::new(seed), pool: Vec::new() }
+    }
+
+    /// 여러 스택 깊이의 블루프린트를 같이 쓴다 (예: 100BB, 200BB)
+    pub fn with_pool(cfg: Config, mut bps: Vec<Trainer>, seed: u64) -> Self {
+        let first = if bps.is_empty() { None } else { Some(bps.remove(0)) };
+        let mut e = Self::new(cfg, first, seed);
+        e.pool = bps;
+        e
+    }
+
+    fn pick_blueprint(&mut self, eff_bb: f64) {
+        let depth = |t: &Trainer| t.stack as f64 / holdem::BIG_BLIND as f64;
+        let cur = self.blueprint.as_ref().map(|t| (depth(t) - eff_bb).abs()).unwrap_or(f64::INFINITY);
+        let best = self.pool.iter().enumerate().map(|(i, t)| (i, (depth(t) - eff_bb).abs())).min_by(|a, b| a.1.total_cmp(&b.1));
+        if let Some((i, d)) = best {
+            if d < cur {
+                match self.blueprint.take() {
+                    Some(old) => self.blueprint = Some(std::mem::replace(&mut self.pool[i], old)),
+                    None => self.blueprint = Some(self.pool.remove(i)),
+                }
+            }
+        }
     }
 
     pub fn decide(&mut self, req: &Request) -> Result<Reply, String> {
+        self.pick_blueprint(req.stacks[0].min(req.stacks[1]) / req.bb);
         let hole = parse_cards(&req.hole)?;
         if hole.len() != 2 {
             return Err("hole은 카드 2장".into());
@@ -521,7 +557,7 @@ impl Engine {
                 for (_, _, hist, idx, n) in &mine {
                     let key = format!("{bucket}|{hist}");
                     let s = bp.average(&key).filter(|s| s.len() == *n).unwrap_or_else(|| vec![1.0 / *n as f32; *n]);
-                    x *= s[*idx];
+                    x *= if seat != me { s[*idx].max(self.cfg.range_floor) } else { s[*idx] };
                 }
                 r[seat][k].2 = x;
             }
@@ -588,7 +624,7 @@ impl Engine {
                         }
                         let key = format!("{class}|{hist}");
                         let s = bp.average(&key).filter(|s| s.len() == *n).unwrap_or_else(|| vec![1.0 / *n as f32; *n]);
-                        w *= s[*idx];
+                        w *= if seat != me { s[*idx].max(self.cfg.range_floor) } else { s[*idx] };
                     }
                     w
                 });
@@ -625,10 +661,14 @@ impl Engine {
 
     fn new_game(&self, street: usize, st_pot: f64, eff: f64, ranges: &[Vec<(Card, Card, f32)>; 2], board: &[Card], start: Option<StartState>) -> Result<Game, String> {
         let plan = self.plan(street);
+        let sizes = match (&start, &plan.resolve) {
+            (Some(_), Some(r)) => r.clone(),
+            _ => plan.sizes.clone(),
+        };
         let cfg = TreeConfig {
             pot: st_pot as f32,
             stack: eff as f32,
-            sizes: plan.sizes.clone(),
+            sizes,
             max_raises: plan.max_raises,
             allin_threshold: 0.67,
             compress: true,
@@ -673,7 +713,7 @@ impl Engine {
             }
             let solve = self.cache.get(id).unwrap().solve.as_ref().unwrap();
             let nb = [0, 3, 4, 5][street];
-            update_ranges(&solve.game, &st.hist[street - 1][solve.prefix.min(st.hist[street - 1].len())..], &board[..nb])
+            update_ranges(&solve.game, &st.hist[street - 1][solve.prefix.min(st.hist[street - 1].len())..], &board[..nb], 1 - me, self.cfg.range_floor)
         };
         let mut r = r;
         keep_mine(&mut r, me, hole);
@@ -710,8 +750,9 @@ impl Engine {
             let need_resolve = {
                 let s = self.cache.get(id).unwrap().solve.as_ref().unwrap();
                 let acts = &st.hist[street][s.prefix.min(st.hist[street].len())..];
+                let facing = st.to_call() > EPS && self.plan(street).resolve.is_some() && !acts.is_empty();
                 match navigate(&s.game, acts) {
-                    Some((_, _, dev)) => dev > self.cfg.resolve_dev,
+                    Some((_, _, dev)) => dev > self.cfg.resolve_dev || facing,
                     None => true,
                 }
             };
@@ -720,7 +761,7 @@ impl Engine {
                 let now = {
                     let s = self.cache.get(id).unwrap().solve.as_ref().unwrap();
                     let acts = &st.hist[street][s.prefix.min(st.hist[street].len())..];
-                    update_ranges(&s.game, acts, board)
+                    update_ranges(&s.game, acts, board, 1 - me, self.cfg.range_floor)
                 };
                 let mut now = now;
                 keep_mine(&mut now, me, hole);
@@ -733,7 +774,9 @@ impl Engine {
                     raises,
                 };
                 let mut g = self.new_game(street, pot, eff, &pr, board, Some(start))?;
-                Self::run_for(&mut g, ms_left.max(self.cfg.refine_ms), 2);
+                let want = if fresh { ms_left } else { (plan_ms / 2).max(self.cfg.refine_ms) };
+                let ms = budget.map(|b| b.min(want)).unwrap_or(want);
+                Self::run_for(&mut g, ms.max(200), 2);
                 self.cache_entry(id).solve = Some(StreetSolve { street, game: g, prefix: st.hist[street].len() });
             } else if !fresh || ms_left > 0 {
                 let s = self.cache_entry(id).solve.as_mut().unwrap();
@@ -962,7 +1005,9 @@ fn short(a: &Action, pot: f32) -> String {
 }
 
 /// 끝난 스트리트의 실제 액션으로 레인지 갱신 (자리 기준 [버튼, BB]), 다음 보드 카드와 겹치는 핸드 제거
-fn update_ranges(g: &Game, acts: &[(usize, Act)], next_board: &[Card]) -> [Vec<(Card, Card, f32)>; 2] {
+/// 액션을 따라 레인지를 좁힌다. 상대(opp 자리) 액션 확률은 floor 아래로 내리지 않는다:
+/// GTO에서 벗어난 상대가 균형 전략에선 거의 안 하는 액션을 했을 때 레인지가 몇 콤보로 쪼그라드는 걸 막는다.
+fn update_ranges(g: &Game, acts: &[(usize, Act)], next_board: &[Card], opp: usize, floor: f32) -> [Vec<(Card, Card, f32)>; 2] {
     let mut w: [Vec<f32>; 2] = [g.init_reach[0].clone(), g.init_reach[1].clone()];
     let mut n = &g.root;
     let mut pos = start_pos(g);
@@ -976,8 +1021,9 @@ fn update_ranges(g: &Game, acts: &[(usize, Act)], next_board: &[Card]) -> [Vec<(
         let n_a = an.actions.len();
         let n_h = g.hands[sp].len();
         let avg = average_strategy(&an.strat_sum.get(), n_a, n_h);
+        let fl = if *seat == opp { floor } else { 0.0 };
         for h in 0..n_h {
-            w[sp][h] *= avg[i * n_h + h];
+            w[sp][h] *= avg[i * n_h + h].max(fl);
         }
         match an.actions[i] {
             Action::Call => pos.street_bet[sp] = pos.street_bet[1 - sp],

@@ -13,19 +13,26 @@ fn arg(args: &[String], name: &str) -> Option<String> {
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     let bp_path = arg(&args, "--blueprint").unwrap_or_else(|| "models/blueprint.json.gz".into());
-    let blueprint = match gto_solver::holdem::Trainer::load(&bp_path) {
-        Ok(t) => Some(t),
-        Err(e) => {
-            eprintln!("블루프린트 없음 ({bp_path}: {e}) → 프리플랍은 승률로만 판단");
-            None
+    // 쉼표로 여러 개: 스택 깊이가 다른 블루프린트 (핸드마다 가까운 것을 쓴다)
+    let mut bps = Vec::new();
+    for p in bp_path.split(',').filter(|p| !p.is_empty()) {
+        match gto_solver::holdem::Trainer::load(p) {
+            Ok(t) => {
+                eprintln!("블루프린트 {p}: {}BB, 누적 {}회", t.stack / gto_solver::holdem::BIG_BLIND, t.iterations.load(std::sync::atomic::Ordering::Relaxed));
+                bps.push(t)
+            }
+            Err(e) => eprintln!("블루프린트 못 읽음 ({p}: {e})"),
         }
-    };
+    }
+    if bps.is_empty() {
+        eprintln!("블루프린트 없음 → 프리플랍은 승률로만 판단");
+    }
     let cfg: Config = match arg(&args, "--config") {
         Some(p) => serde_json::from_str(&std::fs::read_to_string(&p).expect("설정 파일")).expect("설정 형식"),
         None => Config::default(),
     };
     let seed = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos() as u64).unwrap_or(1);
-    let mut engine = Engine::new(cfg, blueprint, seed);
+    let mut engine = Engine::with_pool(cfg, bps, seed);
     eprintln!("준비 완료");
     let stdin = std::io::stdin();
     let mut out = std::io::stdout();
