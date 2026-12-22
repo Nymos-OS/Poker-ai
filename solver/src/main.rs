@@ -63,6 +63,7 @@ fn run() -> Result<(), String> {
         max_raises: inp.max_raises,
         allin_threshold: inp.allin_threshold,
         compress: inp.compress,
+        start: None,
     };
     // 메모리 미리 추정: 핸드 수 0으로 트리 모양만 만들어 노드 수를 센다
     {

@@ -398,6 +398,16 @@ impl Trainer {
         }
     }
 
+    /// 정보 집합의 평균 전략 (학습 중 한 번도 안 나온 상황이면 None)
+    pub fn average(&self, key: &str) -> Option<Vec<f32>> {
+        let sh = self.shards[shard_of(key)].lock().unwrap();
+        sh.get(key).map(|e| {
+            let s: f32 = e.strategy_sum.iter().sum();
+            let n = e.strategy_sum.len();
+            if s > 0.0 { e.strategy_sum.iter().map(|x| x / s).collect() } else { vec![1.0 / n as f32; n] }
+        })
+    }
+
     pub fn len(&self) -> usize {
         self.shards.iter().map(|s| s.lock().unwrap().len()).sum()
     }

@@ -110,6 +110,7 @@ fn run(text: &str) -> Result<serde_json::Value, String> {
         max_raises: inp.max_raises,
         allin_threshold: inp.allin_threshold,
         compress: true,
+        start: None,
     };
     let mut g = Game::new(board, ranges, cfg)?;
     let mut expl = (f32::INFINITY, f32::INFINITY);

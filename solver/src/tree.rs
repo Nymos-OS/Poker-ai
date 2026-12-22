@@ -30,6 +30,18 @@ pub struct TreeConfig {
     /// true면 후회값/전략 합을 16비트로 저장 (메모리 절반)
     #[serde(default)]
     pub compress: bool,
+    /// 스트리트 중간에서 시작할 때 (상대가 트리에 없는 크기로 베팅한 직후 다시 풀기 등)
+    #[serde(default)]
+    pub start: Option<StartState>,
+}
+
+/// 스트리트 중간 시작 상태. bets = 이번 스트리트에 이미 낸 금액 [OOP, IP]
+#[derive(Clone, Debug, Deserialize, Serialize, Default)]
+pub struct StartState {
+    pub bets: [f32; 2],
+    pub to_act: usize,
+    pub acted: u32,
+    pub raises: u32,
 }
 
 fn default_max_raises() -> u32 {
@@ -199,7 +211,7 @@ impl<'a> Builder<'a> {
 
     pub fn build(&mut self, board: &[Card]) -> Node {
         let half = self.cfg.pot / 2.0;
-        let st = St {
+        let mut st = St {
             board: board.to_vec(),
             committed: [half, half],
             street_bet: [0.0, 0.0],
@@ -208,6 +220,14 @@ impl<'a> Builder<'a> {
             raises: 0,
             last_raise: 0.0,
         };
+        if let Some(s0) = &self.cfg.start {
+            st.street_bet = s0.bets;
+            st.committed = [half + s0.bets[0], half + s0.bets[1]];
+            st.to_act = s0.to_act;
+            st.acted = s0.acted;
+            st.raises = s0.raises;
+            st.last_raise = (s0.bets[0] - s0.bets[1]).abs();
+        }
         self.node(st)
     }
 

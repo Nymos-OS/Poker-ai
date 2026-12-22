@@ -18,7 +18,7 @@ fn river_polarized_vs_bluffcatcher() {
     let oop = parse_range("QJ", bm).unwrap(); // 원페어 (블러프캐처)
     let ip = parse_range("KK,65s", bm).unwrap(); // 셋 3콤보 + 에어 4콤보
     // 스택 = 팟 → 팟 베팅이 곧 올인
-    let cfg = TreeConfig { pot: 100.0, stack: 100.0, sizes: sizes(&[1.0]), max_raises: 1, allin_threshold: 1.0, compress: false };
+    let cfg = TreeConfig { pot: 100.0, stack: 100.0, sizes: sizes(&[1.0]), max_raises: 1, allin_threshold: 1.0, compress: false, start: None };
     let mut g = Game::new(board, [oop, ip], cfg).unwrap();
     for _ in 0..2000 {
         g.run_iteration();
@@ -62,7 +62,7 @@ fn turn_converges() {
     let r = "AA,KK,99,55,AK,KQ,QJ,JT,T9,87s,65s";
     let oop = parse_range(r, bm).unwrap();
     let ip = parse_range(r, bm).unwrap();
-    let cfg = TreeConfig { pot: 20.0, stack: 90.0, sizes: sizes(&[0.5, 1.0]), max_raises: 2, allin_threshold: 0.67, compress: false };
+    let cfg = TreeConfig { pot: 20.0, stack: 90.0, sizes: sizes(&[0.5, 1.0]), max_raises: 2, allin_threshold: 0.67, compress: false, start: None };
     let mut g = Game::new(board, [oop, ip], cfg).unwrap();
     let mut first = None;
     for _ in 0..200 {

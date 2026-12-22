@@ -24,6 +24,16 @@ name = "holdem-train"
 path = "src/bin/holdem-train.rs"
 required-features = ["native"]
 
+[[bin]]
+name = "poker-bot"
+path = "src/bin/poker-bot.rs"
+required-features = ["native"]
+
+[[bin]]
+name = "bot-match"
+path = "src/bin/bot-match.rs"
+required-features = ["native"]
+
 [workspace]
 members = [".", "wasm"]
 
