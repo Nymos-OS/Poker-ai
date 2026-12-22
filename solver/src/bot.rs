@@ -103,6 +103,8 @@ pub struct Config {
     pub flop_blueprint: bool,
     /// 상대 액션 확률의 하한 (레인지 좁힐 때)
     pub range_floor: f32,
+    /// 이 스트리트까지 블루프린트로 친다 (비교 시험용. 3이면 실시간 풀이 없이 블루프린트만)
+    pub blueprint_through: usize,
 }
 
 fn sz(bet: &[f32], raise: &[f32]) -> BetSizes {
@@ -140,6 +142,7 @@ impl Default for Config {
             time_scale: 1.0,
             flop_blueprint: true,
             range_floor: 0.01,
+            blueprint_through: 1,
         }
     }
 }
@@ -426,7 +429,7 @@ impl Engine {
             self.preflop(&st, [hole[0], hole[1]], req.me)
         } else {
             let h2 = [hole[0], hole[1]];
-            match if st.street == 1 { self.flop_blueprint(&st, h2, &board, req.me) } else { None } {
+            match self.flop_blueprint(&st, h2, &board, req.me) {
                 Some(r) => r,
                 None => self.postflop(&id, &st, h2, &board, req.me, budget),
             }
@@ -517,21 +520,24 @@ impl Engine {
 
     /// 플랍을 블루프린트로 친다. 블루프린트 트리로 못 옮기면 None (실시간 풀이로 넘어감)
     fn flop_blueprint(&mut self, st: &Real, hole: [Card; 2], board: &[Card], me: usize) -> Option<Reply> {
-        if !self.cfg.flop_blueprint {
+        let street = st.street;
+        let allowed = if street == 1 { self.cfg.flop_blueprint } else { street <= self.cfg.blueprint_through };
+        if !allowed {
             return None;
         }
-        let (s, _) = self.bp_path(st, 1)?;
-        if s.is_terminal() || s.street != 1 || s.to_act != me {
+        let (s, _) = self.bp_path(st, street)?;
+        if s.is_terminal() || s.street != street || s.to_act != me {
             return None;
         }
         let legal = s.legal_actions();
-        let b = self.bp_bucket(hole, &board[..3], 600);
+        let nb = [0, 3, 4, 5][street];
+        let b = self.bp_bucket(hole, &board[..nb], 600);
         let key = format!("{b}|{}", s.history);
         let strat = self.blueprint.as_ref()?.average(&key).filter(|x| x.len() == legal.len())?;
         let i = self.sample(&strat);
         let desc = strat.iter().zip(&legal).map(|(p, a)| format!("{}{:.0}%", *a as char, p * 100.0)).collect::<Vec<_>>().join(" ");
         let mut r = self.blueprint_to_real(st, legal[i]);
-        r.info = format!("플랍 블루프린트 {b} [{desc}] → {}", legal[i] as char);
+        r.info = format!("{} 블루프린트 {b} [{desc}] → {}", ["", "플랍", "턴", "리버"][street], legal[i] as char);
         Some(r)
     }
 

@@ -22,8 +22,8 @@ enum Bot {
 fn fast_cfg() -> Config {
     let mut c = Config::default();
     c.flop.solve_ms = 1500;
-    c.turn.solve_ms = 700;
-    c.river.solve_ms = 250;
+    c.turn.solve_ms = std::env::var("TURN_MS").ok().and_then(|v| v.parse().ok()).unwrap_or(700);
+    c.river.solve_ms = std::env::var("RIVER_MS").ok().and_then(|v| v.parse().ok()).unwrap_or(250);
     c.refine_ms = 150;
     c
 }
@@ -33,6 +33,12 @@ fn make(kind: &str, bp: &Option<String>, fast: bool, seed: u64) -> Bot {
         "engine" => {
             let t = bp.as_ref().and_then(|p| Trainer::load(p).ok());
             Bot::Engine(Box::new(Engine::new(if fast { fast_cfg() } else { Config::default() }, t, seed)))
+        }
+        "bponly" => {
+            let t = bp.as_ref().and_then(|p| Trainer::load(p).ok());
+            let mut c = fast_cfg();
+            c.blueprint_through = 3;
+            Bot::Engine(Box::new(Engine::new(c, t, seed)))
         }
         "caller" => Bot::Caller,
         "raiser" => Bot::Raiser(Rng::new(seed)),
