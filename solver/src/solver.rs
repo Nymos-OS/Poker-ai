@@ -146,7 +146,7 @@ impl Game {
     pub fn memory_bytes(&self) -> usize {
         fn walk(n: &Node) -> usize {
             match n {
-                Node::Action(a) => a.regrets.bytes() + a.strat_sum.bytes() + a.children.iter().map(walk).sum::<usize>(),
+                Node::Action(a) => a.regrets.len() * 4 + a.strat_sum.bytes() + a.children.iter().map(walk).sum::<usize>(),
                 Node::Chance(c) => c.children.iter().map(walk).sum(),
                 _ => 0,
             }
@@ -439,8 +439,7 @@ impl Ctx {
             Node::Action(a) => {
                 let n_a = a.actions.len();
                 let n_h = self.g().hands[a.player].len();
-                let mut regrets = a.regrets.get();
-                let strat = regret_match(&regrets, n_a, n_h);
+                let strat = regret_match(&a.regrets, n_a, n_h);
                 if a.player == p {
                     let mut vals = Vec::with_capacity(n_a);
                     for (ai, child) in a.children.iter_mut().enumerate() {
@@ -453,17 +452,17 @@ impl Ctx {
                             node_v[h] += strat[ai * n_h + h] * vals[ai][h];
                         }
                     }
+                    let regrets = &mut a.regrets;
                     let mut ss = a.strat_sum.get();
                     for ai in 0..n_a {
+                        let (rs, va) = (&mut regrets[ai * n_h..(ai + 1) * n_h], &vals[ai]);
+                        let (sr, st) = (&mut ss[ai * n_h..(ai + 1) * n_h], &strat[ai * n_h..(ai + 1) * n_h]);
                         for h in 0..n_h {
-                            let i = ai * n_h + h;
-                            let r = regrets[i];
-                            let r = r * if r > 0.0 { d.pos } else { d.neg };
-                            regrets[i] = r + vals[ai][h] - node_v[h];
-                            ss[i] = ss[i] * d.strat + trav_reach[h] * strat[i];
+                            let r = rs[h];
+                            rs[h] = r * if r > 0.0 { d.pos } else { d.neg } + va[h] - node_v[h];
+                            sr[h] = sr[h] * d.strat + trav_reach[h] * st[h];
                         }
                     }
-                    a.regrets.set(&regrets);
                     a.strat_sum.set(&ss);
                     node_v
                 } else {

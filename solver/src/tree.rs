@@ -70,7 +70,8 @@ pub struct ActionNode {
     pub actions: Vec<Action>,
     pub children: Vec<Node>,
     /// [action * n_hands + hand]
-    pub regrets: Store,
+    /// 누적 후회값 (항상 32비트: 16비트로 줄이면 일부 보드에서 수렴이 멈춤)
+    pub regrets: Vec<f32>,
     pub strat_sum: Store,
 }
 
@@ -274,7 +275,7 @@ impl<'a> Builder<'a> {
             pot: st.committed[0] + st.committed[1],
             actions,
             children,
-            regrets: Store::new(n, self.cfg.compress, true),
+            regrets: vec![0.0; n],
             strat_sum: Store::new(n, self.cfg.compress, false),
         })
     }
