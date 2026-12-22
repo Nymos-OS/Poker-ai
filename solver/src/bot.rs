@@ -105,6 +105,8 @@ pub struct Config {
     pub range_floor: f32,
     /// 이 스트리트까지 블루프린트로 친다 (비교 시험용. 3이면 실시간 풀이 없이 블루프린트만)
     pub blueprint_through: usize,
+    /// 블루프린트(프리플랍·플랍) 액션 중 이 확률 아래는 고르지 않는다
+    pub bp_purify: f32,
 }
 
 fn sz(bet: &[f32], raise: &[f32]) -> BetSizes {
@@ -143,6 +145,7 @@ impl Default for Config {
             flop_blueprint: true,
             range_floor: 0.01,
             blueprint_through: 1,
+            bp_purify: 0.12,
         }
     }
 }
@@ -534,7 +537,7 @@ impl Engine {
         let b = self.bp_bucket(hole, &board[..nb], 600);
         let key = format!("{b}|{}", s.history);
         let strat = self.blueprint.as_ref()?.average(&key).filter(|x| x.len() == legal.len())?;
-        let i = self.sample(&strat);
+        let i = self.sample_bp(&strat);
         let desc = strat.iter().zip(&legal).map(|(p, a)| format!("{}{:.0}%", *a as char, p * 100.0)).collect::<Vec<_>>().join(" ");
         let mut r = self.blueprint_to_real(st, legal[i]);
         r.info = format!("{} 블루프린트 {b} [{desc}] → {}", ["", "플랍", "턴", "리버"][street], legal[i] as char);
@@ -579,7 +582,7 @@ impl Engine {
                 let key = format!("{class}|{}", s.history);
                 if let Some(strat) = bp.average(&key) {
                     if strat.len() == legal.len() {
-                        let i = self.sample(&strat);
+                        let i = self.sample_bp(&strat);
                         let a = legal[i];
                         let desc = strat.iter().zip(&legal).map(|(p, a)| format!("{}{:.0}%", *a as char, p * 100.0)).collect::<Vec<_>>().join(" ");
                         let mut r = self.blueprint_to_real(st, a);
@@ -832,8 +835,9 @@ impl Engine {
         }
     }
 
-    fn sample(&mut self, strat: &[f32]) -> usize {
-        sample_with(&mut self.rng, self.cfg.purify, strat)
+    /// 블루프린트 전략에서 뽑기: 덜 수렴한 작은 확률(예: A8o 5벳 올인 8%)은 버린다
+    fn sample_bp(&mut self, strat: &[f32]) -> usize {
+        sample_with(&mut self.rng, self.cfg.bp_purify, strat)
     }
 
 
