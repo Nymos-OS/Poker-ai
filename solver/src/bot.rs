@@ -107,6 +107,8 @@ pub struct Config {
     pub blueprint_through: usize,
     /// 블루프린트(프리플랍·플랍) 액션 중 이 확률 아래는 고르지 않는다
     pub bp_purify: f32,
+    /// 리버에서 상대 레이즈 레인지를 얼마나 밸류 쪽으로 볼지 (1 = 균형 그대로)
+    pub river_raise_sharpen: f32,
 }
 
 fn sz(bet: &[f32], raise: &[f32]) -> BetSizes {
@@ -133,7 +135,8 @@ impl Default for Config {
                 sizes: [sz(&[0.75], &[]), sz(&[0.75], &[]), sz(&[0.33, 0.75, 1.25], &[0.6])],
                 max_raises: 3,
                 solve_ms: 3_000,
-                resolve: None,
+                // 베팅을 마주하면 다시 푼다 (상대 레이즈 레인지를 밸류 쪽으로 기울이려고)
+                resolve: Some([sz(&[0.75], &[]), sz(&[0.75], &[]), sz(&[0.33, 0.75, 1.25], &[0.6])]),
             },
             refine_ms: 2_000,
             purify: 0.05,
@@ -146,6 +149,7 @@ impl Default for Config {
             range_floor: 0.01,
             blueprint_through: 1,
             bp_purify: 0.12,
+            river_raise_sharpen: 2.0,
         }
     }
 }
@@ -722,7 +726,7 @@ impl Engine {
             }
             let solve = self.cache.get(id).unwrap().solve.as_ref().unwrap();
             let nb = [0, 3, 4, 5][street];
-            update_ranges(&solve.game, &st.hist[street - 1][solve.prefix.min(st.hist[street - 1].len())..], &board[..nb], 1 - me, self.cfg.range_floor)
+            update_ranges(&solve.game, &st.hist[street - 1][solve.prefix.min(st.hist[street - 1].len())..], &board[..nb], 1 - me, self.cfg.range_floor, 1.0)
         };
         let mut r = r;
         keep_mine(&mut r, me, hole);
@@ -770,7 +774,7 @@ impl Engine {
                 let now = {
                     let s = self.cache.get(id).unwrap().solve.as_ref().unwrap();
                     let acts = &st.hist[street][s.prefix.min(st.hist[street].len())..];
-                    update_ranges(&s.game, acts, board, 1 - me, self.cfg.range_floor)
+                    update_ranges(&s.game, acts, board, 1 - me, self.cfg.range_floor, if street == 3 { self.cfg.river_raise_sharpen } else { 1.0 })
                 };
                 let mut now = now;
                 keep_mine(&mut now, me, hole);
@@ -1017,7 +1021,9 @@ fn short(a: &Action, pot: f32) -> String {
 /// 끝난 스트리트의 실제 액션으로 레인지 갱신 (자리 기준 [버튼, BB]), 다음 보드 카드와 겹치는 핸드 제거
 /// 액션을 따라 레인지를 좁힌다. 상대(opp 자리) 액션 확률은 floor 아래로 내리지 않는다:
 /// GTO에서 벗어난 상대가 균형 전략에선 거의 안 하는 액션을 했을 때 레인지가 몇 콤보로 쪼그라드는 걸 막는다.
-fn update_ranges(g: &Game, acts: &[(usize, Act)], next_board: &[Card], opp: usize, floor: f32) -> [Vec<(Card, Card, f32)>; 2] {
+/// sharpen > 1이면 상대의 레이즈(베팅을 받고 올리는 것) 확률을 sharpen 제곱해서 레인지를 밸류 쪽으로 기울인다.
+/// 봇들은 리버 레이즈에 블러프를 균형보다 적게 섞는 경향이 있다 (Slumbot 기록: 리버 레이즈에 콜한 16판 -421BB).
+fn update_ranges(g: &Game, acts: &[(usize, Act)], next_board: &[Card], opp: usize, floor: f32, sharpen: f32) -> [Vec<(Card, Card, f32)>; 2] {
     let mut w: [Vec<f32>; 2] = [g.init_reach[0].clone(), g.init_reach[1].clone()];
     let mut n = &g.root;
     let mut pos = start_pos(g);
@@ -1032,8 +1038,11 @@ fn update_ranges(g: &Game, acts: &[(usize, Act)], next_board: &[Card], opp: usiz
         let n_h = g.hands[sp].len();
         let avg = average_strategy(&an.strat_sum.get(), n_a, n_h);
         let fl = if *seat == opp { floor } else { 0.0 };
+        let is_raise = matches!(an.actions[i], Action::Raise(_) | Action::AllIn(_)) && pos.street_bet[1 - sp] > pos.street_bet[sp] + 1e-6;
+        let k = if *seat == opp && is_raise { sharpen } else { 1.0 };
         for h in 0..n_h {
-            w[sp][h] *= avg[i * n_h + h].max(fl);
+            let p = avg[i * n_h + h];
+            w[sp][h] *= if k != 1.0 { p.powf(k).max(fl) } else { p.max(fl) };
         }
         match an.actions[i] {
             Action::Call => pos.street_bet[sp] = pos.street_bet[1 - sp],
