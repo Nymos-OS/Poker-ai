@@ -88,6 +88,9 @@ def main():
     ap.add_argument("--log", default="/tmp/slumbot.jsonl")
     ap.add_argument("--token")
     a = ap.parse_args()
+    # 진단용: 엔진이 추정한 상대 레인지를 기록과 같은 이름 + .ranges 에 남긴다
+    import os
+    os.environ.setdefault("BOT_RANGE_LOG", a.log + ".ranges")
     cmd = [a.bot, "--blueprint", a.blueprint] + (["--config", a.config] if a.config else [])
     bot = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, bufsize=1)
     token = a.token

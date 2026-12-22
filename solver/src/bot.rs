@@ -730,6 +730,14 @@ impl Engine {
         };
         let mut r = r;
         keep_mine(&mut r, me, hole);
+        // 진단: 상대 레인지를 파일에 남긴다 (쇼다운에서 실제 패와 맞춰 보려고)
+        if let Ok(path) = std::env::var("BOT_RANGE_LOG") {
+            use std::io::Write;
+            let opp: Vec<(String, f32)> = r[1 - me].iter().map(|(a, b, w)| (format!("{}{}", card_str(*a), card_str(*b)), *w)).collect();
+            if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+                let _ = writeln!(f, "{}", serde_json::json!({"hand": id, "street": street, "opp": opp}));
+            }
+        }
         self.cache_entry(id).ranges.insert(street, r.clone());
         Ok(r)
     }
