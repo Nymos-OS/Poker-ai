@@ -152,6 +152,11 @@ impl State {
                 }
             }
         }
+        // 프리플랍 올인은 팟 레이즈가 스택의 1/3 이상일 때나 더 레이즈할 수 없을 때만.
+        // (200BB에서 JJ·AKo를 민레이즈에 70%씩 올인하던 문제: 추상화된 포스트플랍이 약해서 올인이 과하게 좋아 보임)
+        if self.street == 0 && self.raises < MAX_RAISES[0] && self.raise_to(POT) * 3 < max_to {
+            return acts;
+        }
         acts.push(ALLIN);
         acts
     }
