@@ -99,6 +99,7 @@ fn run() -> Result<(), String> {
     }
     let t0 = Instant::now();
     let mut g = Game::new(board, ranges, cfg)?;
+    g.chance_sample = std::env::var("CHANCE_SAMPLE").ok().and_then(|v| v.parse().ok()).unwrap_or(0);
     eprintln!(
         "트리 생성: 액션 노드 {}개, 핸드 OOP {} / IP {}, 메모리 {:.0}MB ({:.1}초)",
         g.action_nodes,

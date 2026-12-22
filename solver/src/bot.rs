@@ -1,7 +1,8 @@
 //! 대회용 헤즈업 노리밋 홀덤 봇 엔진.
 //!
 //! - 프리플랍: MCCFR로 학습한 헤즈업 AI(블루프린트) 전략을 따른다. 상대 베팅 크기는 가장 가까운 학습 크기로 바꿔 읽는다.
-//! - 플랍/턴/리버: 각 스트리트가 시작될 때 지금까지의 액션으로 좁힌 두 사람의 레인지로 그 자리에서 솔버를 돌린다.
+//! - 플랍: 블루프린트 전략 (트리로 못 옮기는 상황이면 실시간 풀이).
+//! - 턴/리버 (그리고 블루프린트를 못 쓰는 플랍): 각 스트리트가 시작될 때 지금까지의 액션으로 좁힌 두 사람의 레인지로 그 자리에서 솔버를 돌린다.
 //!   같은 스트리트 안의 다음 결정에서는 그 풀이를 이어서 더 돌려 정확도를 올린다.
 //!
 //! 입력/출력 단위는 칩(사이트 그대로). 안에서는 BB 단위로 바꿔 계산한다.
@@ -92,6 +93,10 @@ pub struct Config {
     pub resolve_dev: f64,
     /// 동시에 메모리에 두는 풀이 트리 수 (여러 테이블을 동시에 치면 늘린다)
     pub max_cached_solves: usize,
+    /// 풀이 시간 배율 (0.25면 모든 스트리트 풀이 시간을 1/4로)
+    pub time_scale: f64,
+    /// 플랍은 블루프린트로 치고 턴부터 실시간으로 푼다 (리브라투스 방식)
+    pub flop_blueprint: bool,
 }
 
 fn sz(bet: &[f32], raise: &[f32]) -> BetSizes {
@@ -122,6 +127,8 @@ impl Default for Config {
             time_share: 0.6,
             resolve_dev: 1.3,
             max_cached_solves: 1,
+            time_scale: 1.0,
+            flop_blueprint: true,
         }
     }
 }
@@ -382,7 +389,11 @@ impl Engine {
         let reply = if st.street == 0 {
             self.preflop(&st, [hole[0], hole[1]], req.me)
         } else {
-            self.postflop(&id, &st, [hole[0], hole[1]], &board, req.me, budget)
+            let h2 = [hole[0], hole[1]];
+            match if st.street == 1 { self.flop_blueprint(&st, h2, &board, req.me) } else { None } {
+                Some(r) => r,
+                None => self.postflop(&id, &st, h2, &board, req.me, budget),
+            }
         };
         Ok(self.legalize(&st, reply))
     }
@@ -421,45 +432,106 @@ impl Engine {
 
     /// 실제 프리플랍 액션들을 블루프린트(100BB, 블라인드 1/2) 상태로 따라간다.
     /// 성공하면 (추상 상태, 각 결정의 (자리, 정보 키 기록, 고른 인덱스, 액션 수))
-    fn preflop_path(&self, st: &Real) -> Option<(holdem::State, Vec<(usize, String, usize, usize)>)> {
+    /// 실제 액션을 블루프린트 게임 트리로 옮긴다 (upto 스트리트까지).
+    /// steps: (자리, 스트리트, 그때 히스토리, 고른 액션 인덱스, 액션 수)
+    fn bp_path(&self, st: &Real, upto: usize) -> Option<(holdem::State, Vec<(usize, usize, String, usize, usize)>)> {
+        let bp = self.blueprint.as_ref()?;
         let deck: Vec<Card> = (0..52).collect();
-        let mut s = holdem::State::new_hand(&deck, holdem::DEFAULT_STACK);
+        let mut s = holdem::State::new_hand(&deck, bp.stack);
         let scale = holdem::BIG_BLIND as f64 / st.bb;
         let mut steps = Vec::new();
-        for (p, a) in &st.hist[0] {
-            if s.is_terminal() || s.street != 0 || s.to_act != *p {
-                return None;
-            }
-            let legal = s.legal_actions();
-            let pick = match a.kind.as_str() {
-                "fold" => FOLD,
-                "check" | "call" => CALL,
-                _ => {
-                    let raises: Vec<u8> = legal.iter().copied().filter(|&x| x == HALF || x == POT || x == ALLIN).collect();
-                    if raises.is_empty() {
-                        CALL
-                    } else if a.kind == "allin" && legal.contains(&ALLIN) {
-                        ALLIN
-                    } else {
-                        let base = s.pot() + s.to_call();
-                        let opp = s.street_bet[1 - s.to_act];
-                        let frac = |to: f64| (to - opp as f64) / base as f64;
-                        let cands: Vec<f64> = raises.iter().map(|&x| frac(s.raise_to(x) as f64)).collect();
-                        let x = frac(a.to * scale);
-                        raises[map_size(&cands, x)?]
-                    }
+        for street in 0..=upto.min(3) {
+            for (p, a) in &st.hist[street] {
+                if s.is_terminal() || s.street != street || s.to_act != *p {
+                    return None;
                 }
-            };
-            let idx = legal.iter().position(|&x| x == pick)?;
-            steps.push((*p, s.history.clone(), idx, legal.len()));
-            s = s.apply(pick);
+                let legal = s.legal_actions();
+                let pick = match a.kind.as_str() {
+                    "fold" => FOLD,
+                    "check" | "call" => CALL,
+                    _ => {
+                        let raises: Vec<u8> = legal.iter().copied().filter(|&x| x == HALF || x == POT || x == ALLIN).collect();
+                        if raises.is_empty() {
+                            CALL
+                        } else if a.kind == "allin" && legal.contains(&ALLIN) {
+                            ALLIN
+                        } else {
+                            let base = s.pot() + s.to_call();
+                            let opp = s.street_bet[1 - s.to_act];
+                            let frac = |to: f64| (to - opp as f64) / base as f64;
+                            let cands: Vec<f64> = raises.iter().map(|&x| frac(s.raise_to(x) as f64)).collect();
+                            let x = frac(a.to * scale);
+                            raises[map_size(&cands, x)?]
+                        }
+                    }
+                };
+                let idx = legal.iter().position(|&x| x == pick)?;
+                steps.push((*p, street, s.history.clone(), idx, legal.len()));
+                s = s.apply(pick);
+            }
         }
         Some((s, steps))
     }
 
+    /// 블루프린트 상황 구분 (플랍 이후는 승률 몬테카를로라서 samples가 많을수록 안정)
+    fn bp_bucket(&mut self, hole: [Card; 2], board: &[Card], samples: usize) -> String {
+        let v = self.blueprint.as_ref().map(|b| b.abstraction).unwrap_or(1);
+        holdem::bucket_v(v, hole, board, samples, &mut self.rng)
+    }
+
+    /// 플랍을 블루프린트로 친다. 블루프린트 트리로 못 옮기면 None (실시간 풀이로 넘어감)
+    fn flop_blueprint(&mut self, st: &Real, hole: [Card; 2], board: &[Card], me: usize) -> Option<Reply> {
+        if !self.cfg.flop_blueprint {
+            return None;
+        }
+        let (s, _) = self.bp_path(st, 1)?;
+        if s.is_terminal() || s.street != 1 || s.to_act != me {
+            return None;
+        }
+        let legal = s.legal_actions();
+        let b = self.bp_bucket(hole, &board[..3], 600);
+        let key = format!("{b}|{}", s.history);
+        let strat = self.blueprint.as_ref()?.average(&key).filter(|x| x.len() == legal.len())?;
+        let i = self.sample(&strat);
+        let desc = strat.iter().zip(&legal).map(|(p, a)| format!("{}{:.0}%", *a as char, p * 100.0)).collect::<Vec<_>>().join(" ");
+        let mut r = self.blueprint_to_real(st, legal[i]);
+        r.info = format!("플랍 블루프린트 {b} [{desc}] → {}", legal[i] as char);
+        Some(r)
+    }
+
+    /// 프리플랍+플랍을 블루프린트 확률로 거른 레인지 (턴 시작용). 플랍이 블루프린트로 안 옮겨지면 None
+    fn blueprint_ranges(&mut self, st: &Real, my_hole: [Card; 2], me: usize, board: &[Card]) -> Option<[Vec<(Card, Card, f32)>; 2]> {
+        let (_, steps) = self.bp_path(st, 1)?;
+        let mut r = self.preflop_ranges(st, my_hole, me, board);
+        let flop_steps: Vec<_> = steps.into_iter().filter(|x| x.1 == 1).collect();
+        let samples = self.blueprint.as_ref()?.equity_samples.max(100);
+        for seat in 0..2 {
+            let mine: Vec<_> = flop_steps.iter().filter(|x| x.0 == seat).collect();
+            if mine.is_empty() {
+                continue;
+            }
+            let combos: Vec<(Card, Card, f32)> = r[seat].clone();
+            for (k, (a, b, w)) in combos.into_iter().enumerate() {
+                if w <= 0.0 {
+                    continue;
+                }
+                let bucket = self.bp_bucket([a, b], &board[..3], samples);
+                let bp = self.blueprint.as_ref()?;
+                let mut x = w;
+                for (_, _, hist, idx, n) in &mine {
+                    let key = format!("{bucket}|{hist}");
+                    let s = bp.average(&key).filter(|s| s.len() == *n).unwrap_or_else(|| vec![1.0 / *n as f32; *n]);
+                    x *= s[*idx];
+                }
+                r[seat][k].2 = x;
+            }
+        }
+        Some(r)
+    }
+
     fn preflop(&mut self, st: &Real, hole: [Card; 2], me: usize) -> Reply {
         let class = holdem::preflop_class(hole);
-        if let (Some(bp), Some((s, _))) = (self.blueprint.as_ref(), self.preflop_path(st)) {
+        if let (Some(bp), Some((s, _))) = (self.blueprint.as_ref(), self.bp_path(st, 0)) {
             if !s.is_terminal() && s.street == 0 && s.to_act == me {
                 let legal = s.legal_actions();
                 let key = format!("{class}|{}", s.history);
@@ -500,7 +572,7 @@ impl Engine {
     /// 블루프린트 프리플랍 전략으로 두 사람의 레인지 (자리 기준 [버튼, BB])
     fn preflop_ranges(&self, st: &Real, my_hole: [Card; 2], me: usize, board: &[Card]) -> [Vec<(Card, Card, f32)>; 2] {
         let bm = mask(board);
-        let steps = self.preflop_path(st).map(|x| x.1);
+        let steps = self.bp_path(st, 0).map(|x| x.1);
         let mut out: [Vec<(Card, Card, f32)>; 2] = [Vec::new(), Vec::new()];
         for seat in 0..2 {
             let excl = if seat == me { bm } else { bm | mask(&my_hole) };
@@ -510,7 +582,7 @@ impl Engine {
                 let w = *cache.entry(class.clone()).or_insert_with(|| {
                     let (Some(bp), Some(steps)) = (self.blueprint.as_ref(), steps.as_ref()) else { return 1.0 };
                     let mut w = 1.0f32;
-                    for (p, hist, idx, n) in steps {
+                    for (p, _, hist, idx, n) in steps {
                         if *p != seat {
                             continue;
                         }
@@ -582,7 +654,10 @@ impl Engine {
         if let Some(r) = self.cache.get(id).and_then(|h| h.ranges.get(&street)) {
             return Ok(r.clone());
         }
-        let r = if street == 1 {
+        let bpr = if street == 2 && self.cfg.flop_blueprint { self.blueprint_ranges(st, hole, me, &board[..4]) } else { None };
+        let r = if let Some(r) = bpr {
+            r
+        } else if street == 1 {
             self.preflop_ranges(st, hole, me, &board[..3])
         } else {
             // 앞 스트리트의 풀이가 있으면 그것으로, 없으면 짧게 다시 풀어서 레인지를 좁힌다
@@ -593,7 +668,7 @@ impl Engine {
                 let (pot, eff) = street_start(st, street - 1);
                 let pr = self.prune(&prev, (me, ordered(hole[0], hole[1])));
                 let mut g = self.new_game(street - 1, pot, eff, &pr, &board[..nb], None)?;
-                Self::run_for(&mut g, self.plan(street - 1).solve_ms / 3, 2);
+                Self::run_for(&mut g, (self.plan(street - 1).solve_ms as f64 * self.cfg.time_scale / 3.0) as u64, 2);
                 self.cache_entry(id).solve = Some(StreetSolve { street: street - 1, game: g, prefix: 0 });
             }
             let solve = self.cache.get(id).unwrap().solve.as_ref().unwrap();
@@ -617,7 +692,7 @@ impl Engine {
         let res = (|| -> Result<Reply, String> {
             let ranges = self.street_ranges(id, st, hole, board, me, street)?;
             let fresh = !self.cache.get(id).and_then(|h| h.solve.as_ref()).map(|s| s.street == street).unwrap_or(false);
-            let plan_ms = self.plan(street).solve_ms;
+            let plan_ms = (self.plan(street).solve_ms as f64 * self.cfg.time_scale) as u64;
             let mut ms_left = budget.map(|b| b.min(plan_ms)).unwrap_or(plan_ms);
             if fresh {
                 let (pot, eff) = street_start(st, street);

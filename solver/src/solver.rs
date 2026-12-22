@@ -48,6 +48,16 @@ pub struct Game {
     pub root: Node,
     pub action_nodes: usize,
     pub iterations: u32,
+    /// 0보다 크면 CFR 반복에서 찬스 노드마다 이만큼의 카드만 뽑아 계산한다 (공개 카드 샘플링).
+    /// 플랍에서 반복 한 번이 수십 배 싸져 짧은 시간에 훨씬 많이 돈다. 착취도 계산은 항상 전부 본다.
+    pub chance_sample: usize,
+}
+
+fn splitmix(mut z: u64) -> u64 {
+    z = z.wrapping_add(0x9E37_79B9_7F4A_7C15);
+    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    z ^ (z >> 31)
 }
 
 // DCFR 기본 파라미터 (Brown & Sandholm 2019)
@@ -139,7 +149,7 @@ impl Game {
             .into_iter()
             .collect();
 
-        Ok(Self { board, cfg, hands, init_reach, hand_mask, same, showdown, perm, root, action_nodes, iterations: 0 })
+        Ok(Self { board, cfg, hands, init_reach, hand_mask, same, showdown, perm, root, action_nodes, iterations: 0, chance_sample: 0 })
     }
 
     /// 대략적인 메모리 사용량 (바이트)
@@ -388,9 +398,19 @@ impl Ctx {
     where
         F: Fn(usize, &[f32], &[f32]) -> Vec<f32> + Sync,
     {
+        let all: Vec<usize> = (0..c.cards.len()).collect();
+        self.chance_on(c, p, reaches, f, &all, 1.0)
+    }
+
+    /// 대표 카드 중 idx만 계산하고 scale을 곱한다 (샘플링이면 scale = 전체 수 / 뽑은 수)
+    fn chance_on<F>(&self, c: &crate::tree::ChanceNode, p: usize, reaches: (&[f32], &[f32]), f: F, idx: &[usize], scale: f32) -> Vec<f32>
+    where
+        F: Fn(usize, &[f32], &[f32]) -> Vec<f32> + Sync,
+    {
         let g = self.g();
         let n = g.hands[p].len();
-        let parts: Vec<Vec<f32>> = pmap(c.cards.len(), |i| {
+        let parts: Vec<Vec<f32>> = pmap(idx.len(), |j| {
+                let i = idx[j];
                 let bit = 1u64 << c.cards[i];
                 let tr: Vec<f32> = reaches.0.iter().enumerate()
                     .map(|(h, &r)| if g.hand_mask[p][h] & bit != 0 { 0.0 } else { r }).collect();
@@ -419,7 +439,7 @@ impl Ctx {
                 out[h] += v[h];
             }
         }
-        let inv = 1.0 / c.denom;
+        let inv = scale / c.denom;
         out.iter_mut().for_each(|x| *x *= inv);
         out
     }
@@ -430,11 +450,27 @@ impl Ctx {
             Node::Chance(c) => {
                 let children = ChildPtrs(c.children.as_mut_ptr());
                 let ctx = *self;
-                self.chance(c, p, (trav_reach, opp_reach), move |i, tr, or| {
+                let n_c = c.cards.len();
+                let k = self.g().chance_sample;
+                let (idx, scale): (Vec<usize>, f32) = if k > 0 && k < n_c {
+                    // 반복 번호와 노드 주소로 씨앗을 정해 스레드마다 따로 뽑는다 (부분 피셔-예이츠)
+                    let mut r = splitmix(((self.g().iterations as u64) << 1 | p as u64) ^ (c as *const _ as u64));
+                    let mut v: Vec<usize> = (0..n_c).collect();
+                    for j in 0..k {
+                        r = splitmix(r);
+                        let t = j + (r % (n_c - j) as u64) as usize;
+                        v.swap(j, t);
+                    }
+                    v.truncate(k);
+                    (v, n_c as f32 / k as f32)
+                } else {
+                    ((0..n_c).collect(), 1.0)
+                };
+                self.chance_on(c, p, (trav_reach, opp_reach), move |i, tr, or| {
                     // SAFETY: 카드마다 서로 다른 자식 노드
                     let child = unsafe { &mut *children.get(i) };
                     ctx.cfr(child, p, tr, or, d)
-                })
+                }, &idx, scale)
             }
             Node::Action(a) => {
                 let n_a = a.actions.len();
