@@ -553,7 +553,7 @@ impl Engine {
         let (_, steps) = self.bp_path(st, 1)?;
         let mut r = self.preflop_ranges(st, my_hole, me, board);
         let flop_steps: Vec<_> = steps.into_iter().filter(|x| x.1 == 1).collect();
-        let samples = self.blueprint.as_ref()?.equity_samples.max(100);
+        let samples = self.blueprint.as_ref()?.equity_samples.max(400);
         for seat in 0..2 {
             let mine: Vec<_> = flop_steps.iter().filter(|x| x.0 == seat).collect();
             if mine.is_empty() {
