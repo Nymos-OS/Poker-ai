@@ -28,7 +28,7 @@ solver/target/release/holdem-train -n 300000000 -m models/bp_v2_100bb.json.gz --
 
 ## 엔진 직접 쓰기
 
-`solver/target/release/poker-bot --blueprint models/bp_v2_200bb.json.gz,models/bp_v2_100bb.json.gz [--config 설정.json]`
+`solver/target/release/poker-bot --blueprint models/bp_v2_200bb_final.json.gz,models/bp_v2_100bb_final.json.gz [--config 설정.json]`
 
 한 줄에 JSON 요청 하나, 한 줄 JSON 답. 금액은 사이트의 칩 그대로.
 
@@ -60,3 +60,7 @@ solver/target/release/holdem-train -n 300000000 -m models/bp_v2_100bb.json.gz --
 
 같은 카드를 자리 바꿔 두 번 치는 방식(운 줄이기). 상대: `engine`, `bponly`(블루프린트만), `caller`(항상 콜), `raiser`(자주 팟 베팅), `equity`(승률만 보고 판단).
 `TURN_MS`, `RIVER_MS` 환경변수로 풀이 시간 조절.
+
+### 100BB용 AI 평가 (2026-12-24)
+100BB 스택에서 100BB용 AI(3억 회) vs 200BB용 AI(3억 회), 복기 대결 3000판: 100BB용 쪽 +30.8 BB/100 (±44.2).
+우세하지만 아직 오차 안이다. 두 모델을 쉼표로 함께 주면 핸드마다 유효 스택에 가까운 쪽을 고른다.
