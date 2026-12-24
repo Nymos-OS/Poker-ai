@@ -21,7 +21,7 @@ enum Bot {
 
 fn fast_cfg() -> Config {
     let mut c = Config::default();
-    c.flop.solve_ms = 1500;
+    c.flop.solve_ms = std::env::var("FLOP_MS").ok().and_then(|v| v.parse().ok()).unwrap_or(1500);
     c.turn.solve_ms = std::env::var("TURN_MS").ok().and_then(|v| v.parse().ok()).unwrap_or(700);
     c.river.solve_ms = std::env::var("RIVER_MS").ok().and_then(|v| v.parse().ok()).unwrap_or(250);
     c.refine_ms = 150;
