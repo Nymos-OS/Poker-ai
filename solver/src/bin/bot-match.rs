@@ -1,6 +1,6 @@
 //! 봇끼리 대결 (같은 카드로 자리를 바꿔 두 번 치는 듀플리케이트 방식).
 //!
-//! bot-match --hands 200 --a engine --b caller [--blueprint models/blueprint.json.gz] [--fast]
+//! bot-match --hands 200 --a engine --b caller [--blueprint models/blueprint.json.gz] [--blueprint-b B쪽.json.gz] [--fast]
 //! 상대 종류: engine, caller (항상 체크/콜), raiser (자주 팟 베팅), equity (승률로만 판단)
 use gto_solver::bot::{Act, Config, Engine, Real, Reply, Request};
 use gto_solver::cards::{card_str, Card};
@@ -143,11 +143,12 @@ fn main() {
     let ka = arg(&args, "--a").unwrap_or_else(|| "engine".into());
     let kb = arg(&args, "--b").unwrap_or_else(|| "caller".into());
     let bp = arg(&args, "--blueprint");
+    let bp_b = arg(&args, "--blueprint-b").or_else(|| bp.clone());
     let fast = args.iter().any(|a| a == "--fast");
     let verbose = args.iter().any(|a| a == "-v");
     let seed: u64 = arg(&args, "--seed").and_then(|v| v.parse().ok()).unwrap_or(7);
     let mut a = make(&ka, &bp, fast, 11);
-    let mut b = make(&kb, &bp, fast, 22);
+    let mut b = make(&kb, &bp_b, fast, 22);
     let mut rng = Rng::new(seed);
     let mut total = 0.0f64;
     let mut sq = 0.0f64;
