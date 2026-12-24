@@ -146,7 +146,7 @@ impl Default for Config {
             max_cached_solves: 1,
             time_scale: 1.0,
             flop_blueprint: true,
-            range_floor: 0.01,
+            range_floor: 0.05,
             blueprint_through: 1,
             bp_purify: 0.12,
             river_raise_sharpen: 2.0,
