@@ -1,6 +1,6 @@
 //! 봇끼리 대결 (같은 카드로 자리를 바꿔 두 번 치는 듀플리케이트 방식).
 //!
-//! bot-match --hands 200 --a engine --b caller [--blueprint models/blueprint.json.gz] [--blueprint-b B쪽.json.gz] [--fast]
+//! bot-match --hands 200 --a engine --b caller [--blueprint models/blueprint.json.gz] [--blueprint-b B쪽.json.gz] [--fast] [--cfg-a '{"range_floor":0.05}'] [--cfg-b ...]
 //! 상대 종류: engine, caller (항상 체크/콜), raiser (자주 팟 베팅), equity (승률로만 판단)
 use gto_solver::bot::{Act, Config, Engine, Real, Reply, Request};
 use gto_solver::cards::{card_str, Card};
@@ -28,11 +28,22 @@ fn fast_cfg() -> Config {
     c
 }
 
-fn make(kind: &str, bp: &Option<String>, fast: bool, seed: u64) -> Bot {
+/// 설정 일부를 JSON으로 덮어쓴다 (예: {"range_floor":0.05})
+fn patch(c: Config, over: &Option<String>) -> Config {
+    let Some(o) = over else { return c };
+    let mut v = serde_json::to_value(&c).unwrap();
+    let o: serde_json::Value = serde_json::from_str(o).expect("--cfg 형식");
+    for (k, x) in o.as_object().expect("--cfg는 객체") {
+        v[k] = x.clone();
+    }
+    serde_json::from_value(v).expect("--cfg 값")
+}
+
+fn make(kind: &str, bp: &Option<String>, fast: bool, seed: u64, over: &Option<String>) -> Bot {
     match kind {
         "engine" => {
             let t = bp.as_ref().and_then(|p| Trainer::load(p).ok());
-            Bot::Engine(Box::new(Engine::new(if fast { fast_cfg() } else { Config::default() }, t, seed)))
+            Bot::Engine(Box::new(Engine::new(patch(if fast { fast_cfg() } else { Config::default() }, over), t, seed)))
         }
         "bponly" => {
             let t = bp.as_ref().and_then(|p| Trainer::load(p).ok());
@@ -147,8 +158,8 @@ fn main() {
     let fast = args.iter().any(|a| a == "--fast");
     let verbose = args.iter().any(|a| a == "-v");
     let seed: u64 = arg(&args, "--seed").and_then(|v| v.parse().ok()).unwrap_or(7);
-    let mut a = make(&ka, &bp, fast, 11);
-    let mut b = make(&kb, &bp_b, fast, 22);
+    let mut a = make(&ka, &bp, fast, 11, &arg(&args, "--cfg-a"));
+    let mut b = make(&kb, &bp_b, fast, 22, &arg(&args, "--cfg-b"));
     let mut rng = Rng::new(seed);
     let mut total = 0.0f64;
     let mut sq = 0.0f64;

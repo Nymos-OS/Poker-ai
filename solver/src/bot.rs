@@ -66,7 +66,7 @@ pub struct Reply {
 
 // ------------------------------------------------------------------ 설정
 
-#[derive(Deserialize, Clone, Debug)]
+#[derive(Deserialize, Serialize, Clone, Debug)]
 pub struct StreetPlan {
     /// 이 스트리트에서 새로 풀 때 쓰는 베팅 크기 [플랍, 턴, 리버]
     pub sizes: [BetSizes; 3],
@@ -79,7 +79,7 @@ pub struct StreetPlan {
     pub resolve: Option<[BetSizes; 3]>,
 }
 
-#[derive(Deserialize, Clone, Debug)]
+#[derive(Deserialize, Serialize, Clone, Debug)]
 #[serde(default)]
 pub struct Config {
     pub flop: StreetPlan,
